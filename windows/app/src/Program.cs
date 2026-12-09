@@ -2026,10 +2026,10 @@ namespace XenaTV.Windows
                     "M3U encontra separador EXTINF fora de atributos entre aspas", ref failures);
                 Check(items.All(i => i.Url.Contains("xenatv-poc.wav")), "resolução de caminho local relativo", ref failures);
                 Source remoteM3u = new Source { Id = "remote-fixture", Kind = "M3U_URL", Address = "https://example.test/playlists/library.m3u?token=fixture-token" };
-                StringBuilder progressPlaylist = new StringBuilder("#EXTM3U\\n");
+                StringBuilder progressPlaylist = new StringBuilder("#EXTM3U\n");
                 for (int i = 0; i < 5001; i++)
-                    progressPlaylist.Append("#EXTINF:-1 group-title=\\\"Filmes\\\",Filme ").Append(i)
-                        .Append("\\nhttps://example.test/movie/user/pass/").Append(i).Append(".mp4\\n");
+                    progressPlaylist.Append("#EXTINF:-1 group-title=\"Filmes\",Filme ").Append(i)
+                        .Append("\nhttps://example.test/movie/user/pass/").Append(i).Append(".mp4\n");
                 List<int> progressMarks = new List<int>();
                 List<CatalogItem> progressCatalog = CatalogImport.ParseM3u(progressPlaylist.ToString(), remoteM3u,
                     CancellationToken.None, count => progressMarks.Add(count));
