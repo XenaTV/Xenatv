@@ -644,7 +644,7 @@ namespace XenaTV.Windows
 
         public static List<CatalogItem> ParseEpisodesFixture(string json, Source source, string seriesId, string seriesName)
         {
-            return ParseEpisodes(Json().DeserializeObject(json), source, seriesId, seriesName);
+            return ParseEpisodes(Json().DeserializeObject(json), source, seriesId, seriesName, CancellationToken.None);
         }
 
         public static List<CatalogItem> LoadEpisodes(Source source, string seriesId, string seriesName)
@@ -657,11 +657,12 @@ namespace XenaTV.Windows
             cancellationToken.ThrowIfCancellationRequested();
             object response = GetJson(BuildApiUri(source, "get_series_info", "series_id=" + Uri.EscapeDataString(seriesId)), source, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            return ParseEpisodes(response, source, seriesId, seriesName);
+            return ParseEpisodes(response, source, seriesId, seriesName, cancellationToken);
         }
 
-        private static List<CatalogItem> ParseEpisodes(object response, Source source, string seriesId, string seriesName)
+        private static List<CatalogItem> ParseEpisodes(object response, Source source, string seriesId, string seriesName, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             IDictionary<string, object> root = AsDictionary(response);
             IDictionary<string, object> info = AsDictionary(Get(root, "info"));
             string category = Value(Get(info, "category_name"), "Séries");
@@ -669,10 +670,12 @@ namespace XenaTV.Windows
             List<CatalogItem> result = new List<CatalogItem>();
             foreach (KeyValuePair<string, object> season in seasons)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 int seasonNumber;
                 Int32.TryParse(season.Key, out seasonNumber);
                 foreach (object row in Rows(season.Value))
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     IDictionary<string, object> data = AsDictionary(row);
                     string id = Value(Get(data, "id"), "");
                     string episodeName = Value(Get(data, "title"), "Episódio " + Value(Get(data, "episode_num"), ""));
@@ -693,6 +696,7 @@ namespace XenaTV.Windows
                     });
                 }
             }
+            cancellationToken.ThrowIfCancellationRequested();
             return result;
         }
 
