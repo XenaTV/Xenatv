@@ -832,12 +832,19 @@ namespace XenaTV.Windows
             finally { Marshal.FreeHGlobal(text); }
         }
 
+        internal static int PauseCommandForState(int state)
+        {
+            // LibVLC: 3 = Playing, 4 = Paused. Other states are not actionable.
+            if (state == 3) return 1;
+            if (state == 4) return 0;
+            return -1;
+        }
+
         public static void Pause()
         {
             if (_player == IntPtr.Zero) return;
-            // LibVLC state 4 is Paused; set_pause avoids relying on toggle semantics.
-            int state = libvlc_media_player_get_state(_player);
-            libvlc_media_player_set_pause(_player, state == 4 ? 0 : 1);
+            int command = PauseCommandForState(libvlc_media_player_get_state(_player));
+            if (command >= 0) libvlc_media_player_set_pause(_player, command);
         }
 
         public static void Stop()
@@ -1758,6 +1765,10 @@ namespace XenaTV.Windows
                     catch (OperationCanceledException) { cancellationObserved = true; }
                 }
                 Check(cancellationObserved, "filtro obedece cancelamento de busca obsoleta", ref failures);
+                Check(LibVlcPlayer.PauseCommandForState(3) == 1, "controle do player pausa somente quando está reproduzindo", ref failures);
+                Check(LibVlcPlayer.PauseCommandForState(4) == 0, "controle do player retoma quando está pausado", ref failures);
+                Check(LibVlcPlayer.PauseCommandForState(1) == -1 && LibVlcPlayer.PauseCommandForState(7) == -1,
+                    "controle do player ignora estados de abertura e erro", ref failures);
                 AppState testState = new AppState(); testState.Sources.Add(new Source { Id = "fake", Name = "Fonte fictícia", Secret = "senha-falsa" }); testState.Items.AddRange(items);
                 string temp = Path.Combine(Path.GetTempPath(), "xenatv-selftest-" + Guid.NewGuid().ToString("N") + ".dpapi");
                 SaveRoundTrip(temp, testState, ref failures);
