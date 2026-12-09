@@ -1287,6 +1287,7 @@ namespace XenaTV.Windows
         private readonly List<Button> _importButtons = new List<Button>();
         private Button _cancelImportButton;
         private CancellationTokenSource _importCancellation;
+        private bool _reclassifying;
         private readonly Dictionary<string, Button> _sectionButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
         private List<CatalogItem> _visible = new List<CatalogItem>();
         private CancellationTokenSource _catalogFilterCancellation;
@@ -1586,7 +1587,7 @@ namespace XenaTV.Windows
 
         private async Task ImportSourceAsync(Source incoming)
         {
-            if (_importCancellation != null) return;
+            if (_importCancellation != null || _reclassifying) return;
             _importCancellation = new CancellationTokenSource();
             CancellationToken importToken = _importCancellation.Token;
             SetImportControls(false);
@@ -1646,7 +1647,8 @@ namespace XenaTV.Windows
 
         private async Task ReclassifyItemAsync(CatalogItem item, string newType)
         {
-            if (item == null) return;
+            if (item == null || _importCancellation != null || _reclassifying) return;
+            _reclassifying = true;
             try
             {
                 AppState candidate = CatalogReclassification.ChangeType(_state, item, newType);
@@ -1665,6 +1667,7 @@ namespace XenaTV.Windows
                 MessageBox.Show(this, "A classificação não foi alterada. " + detail + logNotice,
                     "XenaTV · Catálogo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+            finally { _reclassifying = false; }
         }
 
         private void SetImportControls(bool enabled)
