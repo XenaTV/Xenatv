@@ -23,7 +23,8 @@ O comando usa somente o compilador C# do .NET Framework presente no Windows. Nã
 
 ## Funcionalidades implementadas
 
-- Importa playlist M3U de arquivo ou endereço HTTP/HTTPS.
+- Importa playlist M3U de arquivo ou endereço HTTP/HTTPS em fluxo, com limite de 512 MB e limite de 1 MiB por linha para conter arquivos malformados sem carregar a playlist inteira na memória.
+- Restaura o catálogo local depois que a janela aparece, em segundo plano; se a leitura falhar, bloqueia gravações para preservar o armazenamento existente.
 - Formulário Xtream Codes consulta player_api.php e importa categorias, canais, VOD e catálogo de séries.
 - Carrega episódios sob demanda ao abrir uma série Xtream.
 - Áreas separadas de TV ao vivo, Filmes, Séries e Todos os itens.
