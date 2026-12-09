@@ -2332,9 +2332,9 @@ namespace XenaTV.Windows
                     "M3U identifica VOD, séries e canais por rota e cria a pasta de série", ref failures);
                 List<CatalogItem> cultureItems = CatalogImport.ParseM3u(
                     "#EXTM3U\n" +
-                    "#EXTINF:-1 group-title=\\"Animes\\",Anime sem padrão S/E\nhttps://example.test/catalog/item/501\n" +
-                    "#EXTINF:-1 group-title=\\"Doramas\\",Dorama sem extensão\nhttps://example.test/catalog/item/502\n" +
-                    "#EXTINF:-1 group-title=\\"Novelas\\",Novela sem extensão\nhttps://example.test/catalog/item/503",
+                    "#EXTINF:-1 group-title=\"Animes\",Anime sem padrão S/E\nhttps://example.test/catalog/item/501\n" +
+                    "#EXTINF:-1 group-title=\"Doramas\",Dorama sem extensão\nhttps://example.test/catalog/item/502\n" +
+                    "#EXTINF:-1 group-title=\"Novelas\",Novela sem extensão\nhttps://example.test/catalog/item/503",
                     remoteM3u);
                 Check(cultureItems.Count == 3 && cultureItems.All(i => i.Type == "Episode"),
                     "M3U reconhece grupos Animes, Doramas e Novelas como séries", ref failures);
