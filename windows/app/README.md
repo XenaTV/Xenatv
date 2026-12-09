@@ -28,11 +28,13 @@ O comando usa somente o compilador C# do .NET Framework presente no Windows. Nã
 - Carrega episódios sob demanda ao abrir uma série Xtream.
 - Áreas separadas de TV ao vivo, Filmes, Séries e Todos os itens.
 - Busca com debounce executada em background, cancelamento de filtros obsoletos e categorias recalculadas apenas ao trocar seção ou importar fonte.
+- Importação M3U/Xtream em segundo plano com contagem de itens processados e botão Cancelar; requisições HTTP são abortadas quando possível. Cancelamento e falhas antes da gravação preservam o catálogo anterior.
+- Clique com o botão direito em um cartão para reclassificar manualmente como TV ao vivo, filme ou episódio/série; a classificação é persistida sem alterar URL, fonte ou cabeçalhos.
 - Duplo clique ou Enter reproduz item selecionável no player LibVLC integrado.
 - User-Agent e Referer opcionais para fonte M3U; opções EXT-XVLCOPT conhecidas são aplicadas por mídia.
 - Importação é preparada em memória e só substitui os itens daquela fonte depois de receber e persistir o catálogo completo. Falha conserva o catálogo anterior.
 - Fontes, endereços, credenciais e URLs de streams são salvos em um arquivo DPAPI protegido para a conta atual do Windows em %LOCALAPPDATA%\XenaTV\Windows\state.dpapi.
-- Itens M3U cuja classe não puder ser inferida vão para Todos como “Revisar tipo”; a regra heurística não presume que qualquer link seja filme ou canal.
+- Itens M3U cuja classe não puder ser inferida vão para Todos como “Revisar tipo”; a regra heurística não presume que qualquer link seja filme ou canal. Use o menu do botão direito para corrigir a classificação manualmente.
 
 ## Fixture de teste
 
@@ -49,7 +51,7 @@ O teste cobre parsing de M3U, fixtures JSON Xtream, identidade básica e round-t
 - A classificação M3U é heurística baseada em grupo, título e extensão; itens ambíguos permanecem como “Revisar tipo”.
 - O teste do proprietário encontrou falha ao abrir categorias/diretórios e falha de reprodução de canais e filmes. A causa desses casos ainda não foi reproduzida porque não há uma fonte autorizada nem o mesmo ambiente de reprodução disponível nesta sessão. Falhas de filtro, importação, episódios e estado de erro do LibVLC agora geram diagnóstico local sanitizado em `%LOCALAPPDATA%\XenaTV\Windows\logs`.
 - O estado `Error` do LibVLC é detectado e registrado, mas a API integrada nesta versão não fornece um diagnóstico específico que diferencie autenticação HTTP, formato, codec e rede.
-- Não há benchmark de memória/latência com catálogo real de 250.000 itens; o limite é defensivo e os testes desta etapa usam fixtures pequenas.
+- Não há benchmark de memória/latência com catálogo real de 1.000.000 de itens. O limite de importação é 1.000.000, mas aceitação de um catálogo desse porte ainda precisa ser medida no Windows do proprietário.
 - A rede local do sandbox negou connect() com EACCES. M3U remoto e Xtream não tiveram uma chamada HTTP efetiva nesta etapa. Os testes de cabeçalho confirmam a configuração do `HttpWebRequest`, não a resposta de um servidor.
 - O smoke test local do LibVLC chegou ao estado `Playing` com WAV sintético silencioso. Reprodução real de vídeo IPTV, canais e renderização visível do vídeo na janela continuam pendentes.
 - Variantes M3U avançadas, faixas de áudio, legendas, reconexão, DRM, favoritos, histórico e exportação ainda não estão implementados.
@@ -59,7 +61,8 @@ O teste cobre parsing de M3U, fixtures JSON Xtream, identidade básica e round-t
 ## Validação executada nesta entrega
 
 - Compilação x64 concluída com o compilador C# do .NET Framework existente; não houve instalação de SDK ou pacote.
-- O teste automatizado executa 33 verificações sintéticas: parsing M3U e Xtream, rejeição de esquemas remotos/caminhos relativos locais inseguros, identidade de fontes, redação de credenciais, headers, categorias e filtros, preservação de episódios de outra fonte e DPAPI com senha fictícia. Resultado observado nesta compilação: `SELFTEST: PASS` e código de saída 0.
+- O conjunto de verificações sintéticas cobre parsing M3U/Xtream, validação de URLs, identidade de fontes, redação de credenciais, cabeçalhos, categorias/filtros, isolamento de episódios, DPAPI, reclassificação, progresso e cancelamento.
+- **Validação da revisão atual:** os commits recentes ainda não foram compilados nem executados nesta sessão, pois ela não dispõe do compilador/runtime Windows. Portanto, o resultado `SELFTEST: PASS` documentado para a compilação anterior não certifica esta revisão; execute `build.ps1` e `XenaTV.Windows.exe --self-test` no Windows antes de distribuir.
 - O smoke test do instalador executou sem interface, extraiu o pacote em pasta temporária e confirmou executável e atalho do Menu Iniciar. O instalador também concluiu o teste `--self-test-install` com código 0.
 - A comparação da configuração de cabeçalhos verificou User-Agent e Referer nos objetos de requisição; não foi feita requisição de rede.
 - O smoke test do executável abre a janela principal em um perfil temporário isolado. Não foram validadas interações por clique nem playback visual nesta etapa. Não foram usadas fontes privadas nem credenciais reais.
