@@ -2293,7 +2293,7 @@ namespace XenaTV.Windows
                 Check(quotedCommaItems.Count == 1 && quotedCommaItems[0].Name == "Nome exibido" &&
                     quotedCommaItems[0].Category == "Filmes, Drama",
                     "M3U encontra separador EXTINF fora de atributos entre aspas", ref failures);
-                Check(items.All(i => i.Url.Contains("xenatv-poc.wav")), "resolução de caminho local relativo", ref failures);
+                Check(items.Where(i => i.Type != "Series").All(i => i.Url.Contains("xenatv-poc.wav")), "resolução de caminho local relativo para mídias, sem URL fictícia na pasta", ref failures);
                 Source remoteM3u = new Source { Id = "remote-fixture", Kind = "M3U_URL", Address = "https://example.test/playlists/library.m3u?token=fixture-token" };
                 StringBuilder progressPlaylist = new StringBuilder("#EXTM3U\n");
                 for (int i = 0; i < 5001; i++)
