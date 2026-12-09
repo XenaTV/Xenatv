@@ -40,6 +40,10 @@ $references = @(
 & $compiler /nologo /target:winexe /platform:x64 /optimize+ "/out:$exe" "/win32manifest:$(Join-Path $appRoot 'app.manifest')" $references $source
 if ($LASTEXITCODE -ne 0) { throw "Compilação falhou com código $LASTEXITCODE." }
 
+# Gate package creation on the synthetic regression suite.
+& $exe --self-test
+if ($LASTEXITCODE -ne 0) { throw "SELFTEST falhou com código $LASTEXITCODE; nenhum pacote será distribuído." }
+
 Copy-Item -LiteralPath (Join-Path $appRoot 'XenaTV.Windows.exe.config') -Destination $dist -Force
 Copy-Item -LiteralPath (Join-Path $appRoot 'Start-XenaTV.cmd') -Destination $dist -Force
 Copy-Item -LiteralPath (Join-Path $appRoot 'README.md') -Destination $dist -Force
