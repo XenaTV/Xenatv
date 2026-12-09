@@ -2349,6 +2349,19 @@ namespace XenaTV.Windows
                     catch (OperationCanceledException) { cancellationObserved = true; }
                 }
                 Check(cancellationObserved, "filtro obedece cancelamento de busca obsoleta", ref failures);
+                bool episodeCancellationObserved = false;
+                using (CancellationTokenSource episodeCancelled = new CancellationTokenSource())
+                {
+                    episodeCancelled.Cancel();
+                    try
+                    {
+                        CatalogImport.LoadEpisodes(
+                            new Source { Id = "cancel-source", Kind = "XTREAM", Address = "https://example.test", UserName = "test", Secret = "test" },
+                            "series-1", "Série de teste", episodeCancelled.Token);
+                    }
+                    catch (OperationCanceledException) { episodeCancellationObserved = true; }
+                }
+                Check(episodeCancellationObserved, "carregamento de episódios respeita cancelamento antes da rede", ref failures);
                 Check(LibVlcPlayer.PauseCommandForState(3) == 1, "controle do player pausa somente quando está reproduzindo", ref failures);
                 Check(LibVlcPlayer.PauseCommandForState(4) == 0, "controle do player retoma quando está pausado", ref failures);
                 Check(LibVlcPlayer.PauseCommandForState(1) == -1 && LibVlcPlayer.PauseCommandForState(7) == -1,
