@@ -821,6 +821,16 @@ namespace XenaTV.Windows
             return new UriBuilder(input) { Path = path, Query = "", Fragment = "" }.Uri;
         }
 
+        internal static Source ForM3uResponse(Source source, Uri responseUri)
+        {
+            if (source == null) throw new ArgumentNullException("source");
+            if (responseUri == null || !responseUri.IsAbsoluteUri || !IsHttpUri(responseUri)) return source;
+            return new Source {
+                Id = source.Id, Name = source.Name, Kind = source.Kind, Address = responseUri.AbsoluteUri,
+                UserName = source.UserName, Secret = source.Secret, UserAgent = source.UserAgent, Referer = source.Referer
+            };
+        }
+
         private static List<CatalogItem> GetM3uItems(string url, Source source, CancellationToken cancellationToken, Action<int> progress)
         {
             try
@@ -832,7 +842,7 @@ namespace XenaTV.Windows
                 using (Stream stream = response.GetResponseStream())
                 using (Stream limited = new LimitedReadStream(stream, MaxM3uResponseBytes))
                 using (StreamReader reader = new StreamReader(limited, Encoding.UTF8, true))
-                    return ParseM3u(reader, source, cancellationToken, progress);
+                    return ParseM3u(reader, ForM3uResponse(source, response.ResponseUri), cancellationToken, progress);
             }
             catch (WebException ex)
             {
@@ -2320,6 +2330,14 @@ namespace XenaTV.Windows
                     "#EXTM3U\n#EXTINF:-1 group-title=\"Canais\",Canal Remoto\n../streams/live.m3u8?token=fixture-token", remoteM3u);
                 Check(remoteItems.Count == 1 && remoteItems[0].Url == "https://example.test/streams/live.m3u8?token=fixture-token",
                     "M3U remoto resolve entrada relativa no host da playlist", ref failures);
+                Source redirectedM3u = CatalogImport.ForM3uResponse(remoteM3u,
+                    new Uri("https://cdn.example.test/path/sub/library.m3u"));
+                List<CatalogItem> redirectedItems = CatalogImport.ParseM3u(
+                    "#EXTM3U\\n#EXTINF:-1 group-title=\\\"Canais\\\",Canal após redirecionamento\\n../streams/live.m3u8",
+                    redirectedM3u);
+                Check(redirectedM3u.Address == "https://cdn.example.test/path/sub/library.m3u" &&
+                    redirectedItems.Count == 1 && redirectedItems[0].Url == "https://cdn.example.test/path/streams/live.m3u8",
+                    "M3U remoto resolve caminhos relativos usando a URL final após redirecionamento", ref failures);
                 List<CatalogItem> routedItems = CatalogImport.ParseM3u(
                     "#EXTM3U\n" +
                     "#EXTINF:-1 group-title=\"Conteúdo\",Filme sem extensão\nhttps://example.test/movie/u/p/101\n" +
