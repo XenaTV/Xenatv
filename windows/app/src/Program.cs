@@ -626,6 +626,11 @@ namespace XenaTV.Windows
                 HttpWebResponse response = ex.Response as HttpWebResponse;
                 throw new CatalogRequestException("Playlist M3U", response == null ? (HttpStatusCode?)null : response.StatusCode, ex);
             }
+            catch (Exception)
+            {
+                if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
+                throw;
+            }
         }
 
         private sealed class LimitedReadStream : Stream
@@ -689,6 +694,11 @@ namespace XenaTV.Windows
                 if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
                 HttpWebResponse response = ex.Response as HttpWebResponse;
                 throw new CatalogRequestException(operation, response == null ? (HttpStatusCode?)null : response.StatusCode, ex);
+            }
+            catch (Exception)
+            {
+                if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
+                throw;
             }
         }
 
