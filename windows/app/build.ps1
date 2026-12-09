@@ -70,6 +70,18 @@ $setupReferences = @(
 & $compiler /nologo /target:winexe /platform:x64 /optimize+ "/out:$setupExe" "/win32manifest:$(Join-Path $appRoot 'app.manifest')" "/resource:$portable,XenaTVPortable.zip" $setupReferences $setupSource
 if ($LASTEXITCODE -ne 0) { throw "Compilação do instalador falhou com código $LASTEXITCODE." }
 
+# Exercise the actual installer in an isolated temporary profile before publishing packages.
+$installSmokeRoot = Join-Path $env:TEMP ("XenaTV-Installer-Smoke-" + [guid]::NewGuid().ToString('N'))
+try {
+    & $setupExe --self-test-install $installSmokeRoot
+    if ($LASTEXITCODE -ne 0) { throw "SELFTEST do instalador falhou com código $LASTEXITCODE." }
+}
+finally {
+    if (Test-Path -LiteralPath $installSmokeRoot) {
+        Remove-Item -LiteralPath $installSmokeRoot -Recurse -Force
+    }
+}
+
 Write-Output "Aplicativo compilado: $exe"
 Write-Output "Pacote portátil: $(Join-Path $releaseDir $portableName)"
 Write-Output "Instalador por usuário: $setupExe"

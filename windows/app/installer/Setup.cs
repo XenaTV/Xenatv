@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -29,7 +30,8 @@ namespace XenaTV.Windows.Setup
                     Install(target);
                     string testPrograms = Path.Combine(target, "_selftest-start-menu");
                     CreateStartMenuShortcut(target, testPrograms);
-                    return File.Exists(Path.Combine(testPrograms, "XenaTV Windows.lnk")) ? 0 : 1;
+                    bool shortcutCreated = File.Exists(Path.Combine(testPrograms, "XenaTV Windows.lnk"));
+                    return shortcutCreated && VerifyTransactionalCopy() ? 0 : 1;
                 }
                 catch { return 1; }
             }
@@ -113,13 +115,7 @@ namespace XenaTV.Windows.Setup
                     throw new InvalidDataException("O pacote não contém os arquivos essenciais do aplicativo.");
 
                 Directory.CreateDirectory(destination);
-                foreach (string file in Directory.GetFiles(staging, "*", SearchOption.AllDirectories))
-                {
-                    string relative = file.Substring(staging.TrimEnd(Path.DirectorySeparatorChar).Length + 1);
-                    string installedFile = Path.Combine(destination, relative);
-                    Directory.CreateDirectory(Path.GetDirectoryName(installedFile));
-                    File.Copy(file, installedFile, true);
-                }
+                CopyFilesTransactional(staging, destination);
             }
             finally
             {
@@ -128,6 +124,97 @@ namespace XenaTV.Windows.Setup
                 if (fullStaging.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase) &&
                     Path.GetFileName(fullStaging).StartsWith("XenaTV.Setup.", StringComparison.Ordinal))
                     Directory.Delete(fullStaging, true);
+            }
+        }
+
+        private static void CopyFilesTransactional(string staging, string destination)
+        {
+            string stagingPrefix = Path.GetFullPath(staging).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string backupRoot = Path.Combine(Path.GetTempPath(), "XenaTV.Setup.Rollback." + Guid.NewGuid().ToString("N"));
+            List<string> replaced = new List<string>();
+            string[] files = Directory.GetFiles(staging, "*", SearchOption.AllDirectories)
+                .OrderBy(file => file, StringComparer.OrdinalIgnoreCase).ToArray();
+            Directory.CreateDirectory(backupRoot);
+            try
+            {
+                foreach (string file in files)
+                {
+                    string fullFile = Path.GetFullPath(file);
+                    if (!fullFile.StartsWith(stagingPrefix, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Arquivo temporário fora da pasta de preparação.");
+                    string relative = fullFile.Substring(stagingPrefix.Length);
+                    string installedFile = Path.Combine(destination, relative);
+                    string backupFile = Path.Combine(backupRoot, relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(installedFile));
+                    if (File.Exists(installedFile))
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(backupFile));
+                        File.Copy(installedFile, backupFile, true);
+                    }
+                    File.Copy(file, installedFile, true);
+                    replaced.Add(relative);
+                }
+            }
+            catch (Exception installError)
+            {
+                Exception rollbackError = null;
+                for (int i = replaced.Count - 1; i >= 0; i--)
+                {
+                    string relative = replaced[i];
+                    string installedFile = Path.Combine(destination, relative);
+                    string backupFile = Path.Combine(backupRoot, relative);
+                    try
+                    {
+                        if (File.Exists(backupFile))
+                        {
+                            Directory.CreateDirectory(Path.GetDirectoryName(installedFile));
+                            File.Copy(backupFile, installedFile, true);
+                        }
+                        else if (File.Exists(installedFile))
+                        {
+                            File.Delete(installedFile);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        if (rollbackError == null) rollbackError = ex;
+                    }
+                }
+                if (rollbackError != null)
+                    throw new IOException("A instalação falhou e a reversão encontrou um erro (" +
+                        rollbackError.GetType().Name + ").", new AggregateException(installError, rollbackError));
+                throw;
+            }
+            finally
+            {
+                try { if (Directory.Exists(backupRoot)) Directory.Delete(backupRoot, true); } catch { }
+            }
+        }
+
+        private static bool VerifyTransactionalCopy()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "XenaTV.Setup.TransactionTest." + Guid.NewGuid().ToString("N"));
+            string staging = Path.Combine(root, "staging");
+            string destination = Path.Combine(root, "destination");
+            try
+            {
+                Directory.CreateDirectory(staging);
+                Directory.CreateDirectory(destination);
+                File.WriteAllText(Path.Combine(staging, "a-first.txt"), "new");
+                File.WriteAllText(Path.Combine(staging, "z-blocked.txt"), "new");
+                File.WriteAllText(Path.Combine(destination, "a-first.txt"), "old");
+                Directory.CreateDirectory(Path.Combine(destination, "z-blocked.txt"));
+                bool failed = false;
+                try { CopyFilesTransactional(staging, destination); }
+                catch (IOException) { failed = true; }
+                catch (UnauthorizedAccessException) { failed = true; }
+                return failed &&
+                    File.ReadAllText(Path.Combine(destination, "a-first.txt")) == "old" &&
+                    Directory.Exists(Path.Combine(destination, "z-blocked.txt"));
+            }
+            finally
+            {
+                try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch { }
             }
         }
 
