@@ -132,6 +132,7 @@ namespace XenaTV.Windows.Setup
             string stagingPrefix = Path.GetFullPath(staging).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             string backupRoot = Path.Combine(Path.GetTempPath(), "XenaTV.Setup.Rollback." + Guid.NewGuid().ToString("N"));
             List<string> replaced = new List<string>();
+            bool preserveBackup = false;
             string[] files = Directory.GetFiles(staging, "*", SearchOption.AllDirectories)
                 .OrderBy(file => file, StringComparer.OrdinalIgnoreCase).ToArray();
             Directory.CreateDirectory(backupRoot);
@@ -181,13 +182,18 @@ namespace XenaTV.Windows.Setup
                     }
                 }
                 if (rollbackError != null)
+                {
+                    preserveBackup = true;
                     throw new IOException("A instalação falhou e a reversão encontrou um erro (" +
-                        rollbackError.GetType().Name + ").", new AggregateException(installError, rollbackError));
+                        rollbackError.GetType().Name + "). Backup preservado em: " + backupRoot,
+                        new AggregateException(installError, rollbackError));
+                }
                 throw;
             }
             finally
             {
-                try { if (Directory.Exists(backupRoot)) Directory.Delete(backupRoot, true); } catch { }
+                if (!preserveBackup)
+                    try { if (Directory.Exists(backupRoot)) Directory.Delete(backupRoot, true); } catch { }
             }
         }
 
