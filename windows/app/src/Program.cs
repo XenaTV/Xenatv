@@ -2187,25 +2187,29 @@ namespace XenaTV.Windows
             string path = Path.Combine(Path.GetTempPath(), "xenatv-chunked-" + Guid.NewGuid().ToString("N") + ".dpapi");
             try
             {
+                List<CatalogItem> chunkItems = new List<CatalogItem>();
+                for (int i = 0; i < 5001; i++)
+                    chunkItems.Add(new CatalogItem {
+                        Id = "chunk-" + i, SourceId = "chunk-source", Name = "Item " + i,
+                        Type = i % 2 == 0 ? "Movie" : "Episode",
+                        Url = "https://example.test/" + i + (i == 0 ? "?token=chunk-secret" : "")
+                    });
                 AppState original = new AppState {
                     Sources = new List<Source> { new Source { Id = "chunk-source", Name = "Fixture", Secret = "chunk-secret" } },
-                    Items = new List<CatalogItem> {
-                        new CatalogItem { Id = "chunk-1", SourceId = "chunk-source", Name = "Item 1", Type = "Movie", Url = "https://example.test/1?token=chunk-secret" },
-                        new CatalogItem { Id = "chunk-2", SourceId = "chunk-source", Name = "Item 2", Type = "Episode", Url = "https://example.test/2" }
-                    }
+                    Items = chunkItems
                 };
                 AppStore.SaveToPath(path, original);
                 AppState restored = AppStore.LoadFromPath(path);
                 Check(restored.Sources.Count == 1 && restored.Sources[0].Secret == "chunk-secret" &&
-                    restored.Items.Count == 2 && restored.Items[0].Id == "chunk-1" && restored.Items[1].Type == "Episode",
-                    "armazenamento DPAPI em blocos preserva fontes e itens", ref failures);
+                    restored.Items.Count == 5001 && restored.Items[0].Id == "chunk-0" && restored.Items[5000].Id == "chunk-5000",
+                    "armazenamento DPAPI em blocos preserva dados entre dois blocos", ref failures);
                 Check(!Encoding.UTF8.GetString(File.ReadAllBytes(path)).Contains("chunk-secret"),
                     "armazenamento em blocos não expõe segredos em texto", ref failures);
 
                 byte[] legacyClear = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(original));
                 File.WriteAllBytes(path, ProtectedData.Protect(legacyClear, null, DataProtectionScope.CurrentUser));
                 AppState legacy = AppStore.LoadFromPath(path);
-                Check(legacy.Sources.Count == 1 && legacy.Items.Count == 2 && legacy.Items[0].Id == "chunk-1",
+                Check(legacy.Sources.Count == 1 && legacy.Items.Count == 5001 && legacy.Items[5000].Id == "chunk-5000",
                     "armazenamento DPAPI legado continua compatível", ref failures);
             }
             catch (Exception ex)
