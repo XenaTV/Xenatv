@@ -382,7 +382,9 @@ namespace XenaTV.Windows
             cancellationToken.ThrowIfCancellationRequested();
             if (source.Kind == "M3U_FILE")
             {
-                using (StreamReader reader = new StreamReader(source.Address, Encoding.UTF8, true))
+                using (FileStream file = new FileStream(source.Address, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (LimitedReadStream limited = new LimitedReadStream(file, MaxM3uResponseBytes))
+                using (StreamReader reader = new StreamReader(limited, Encoding.UTF8, true))
                     return ParseM3u(reader, source, cancellationToken, progress);
             }
             if (source.Kind == "M3U_URL")
