@@ -1802,9 +1802,11 @@ namespace XenaTV.Windows
                 try
                 {
                     List<CatalogItem> episodes = await Task.Run(() => CatalogImport.LoadEpisodes(source, item.ProviderId, item.Name));
+                    if (IsDisposed) return;
                     if (episodes.Count == 0) throw new InvalidDataException("O provedor não retornou episódios para esta série.");
                     AppState candidate = CatalogMerge.ReplaceEpisodes(_state, item.SourceId, item.ProviderId, episodes);
                     await Task.Run(() => AppStore.Save(candidate));
+                    if (IsDisposed) return;
                     _state = candidate;
                     _section = "Series"; _sectionTitle.Text = "SÉRIES · " + item.Name;
                     UpdateNavigationSelection();
@@ -1815,6 +1817,7 @@ namespace XenaTV.Windows
                 }
                 catch (Exception ex)
                 {
+                    if (IsDisposed) return;
                     string logPath = AppDiagnostics.Write("series-episodes", ex, source, item);
                     string detail = AppDiagnostics.SafeSummary(ex, source, item);
                     _status.Text = "Falha ao carregar episódios: " + detail + " Catálogo preservado.";
