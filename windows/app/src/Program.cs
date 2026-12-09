@@ -1034,7 +1034,12 @@ namespace XenaTV.Windows
                 : item.Url);
             try { _media = isFile ? libvlc_media_new_path(_instance, source) : libvlc_media_new_location(_instance, source); }
             finally { Marshal.FreeHGlobal(source); }
-            if (_media == IntPtr.Zero) throw new InvalidOperationException("LibVLC não abriu a fonte selecionada.");
+            if (_media == IntPtr.Zero)
+            {
+                string mediaError = LastError();
+                throw new InvalidOperationException("LibVLC não abriu a fonte selecionada." +
+                    (String.IsNullOrWhiteSpace(mediaError) ? "" : " " + mediaError));
+            }
             if (!String.IsNullOrWhiteSpace(item.UserAgent))
                 AddOption(":http-user-agent=" + item.UserAgent);
             if (!String.IsNullOrWhiteSpace(item.Referer))
@@ -1043,8 +1048,10 @@ namespace XenaTV.Windows
             libvlc_media_player_set_media(_player, _media);
             if (libvlc_media_player_play(_player) != 0)
             {
+                string playError = LastError();
                 Stop();
-                throw new InvalidOperationException("LibVLC recusou iniciar a mídia.");
+                throw new InvalidOperationException("LibVLC recusou iniciar a mídia." +
+                    (String.IsNullOrWhiteSpace(playError) ? "" : " " + playError));
             }
         }
 
