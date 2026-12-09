@@ -33,7 +33,7 @@ O comando usa somente o compilador C# do .NET Framework presente no Windows. Nã
 - Duplo clique ou Enter reproduz item selecionável no player LibVLC integrado.
 - User-Agent e Referer opcionais para fonte M3U; opções EXT-XVLCOPT conhecidas são aplicadas por mídia.
 - Importação é preparada em memória e só substitui os itens daquela fonte depois de receber e persistir o catálogo completo. Falha conserva o catálogo anterior.
-- Fontes, endereços, credenciais e URLs de streams são salvos em um arquivo DPAPI protegido para a conta atual do Windows em %LOCALAPPDATA%\XenaTV\Windows\state.dpapi.
+- Fontes, endereços, credenciais e URLs de streams são salvos com DPAPI para a conta atual do Windows em %LOCALAPPDATA%\XenaTV\Windows\state.dpapi. O formato atual grava itens em blocos criptografados de 5.000 registros para reduzir picos de memória; arquivos DPAPI do formato anterior continuam sendo lidos.
 - Itens M3U cuja classe não puder ser inferida vão para Todos como “Revisar tipo”; a regra heurística não presume que qualquer link seja filme ou canal. Use o menu do botão direito para corrigir a classificação manualmente.
 
 ## Fixture de teste
@@ -61,7 +61,7 @@ O teste cobre parsing de M3U, fixtures JSON Xtream, identidade básica e round-t
 ## Validação executada nesta entrega
 
 - Compilação x64 concluída com o compilador C# do .NET Framework existente; não houve instalação de SDK ou pacote.
-- O conjunto de verificações sintéticas cobre parsing M3U/Xtream, validação de URLs, identidade de fontes, redação de credenciais, cabeçalhos, categorias/filtros, isolamento de episódios, DPAPI, reclassificação, progresso e cancelamento.
+- O conjunto de verificações sintéticas cobre parsing M3U/Xtream, validação de URLs, identidade de fontes, redação de credenciais, cabeçalhos, categorias/filtros, isolamento de episódios, DPAPI em blocos (incluindo fronteira de 5.000 itens e compatibilidade legada), reclassificação, progresso e cancelamento.
 - **Validação da revisão atual:** os commits recentes ainda não foram compilados nem executados nesta sessão, pois ela não dispõe do compilador/runtime Windows. Portanto, o resultado `SELFTEST: PASS` documentado para a compilação anterior não certifica esta revisão; execute `build.ps1` e `XenaTV.Windows.exe --self-test` no Windows antes de distribuir.
 - O smoke test do instalador executou sem interface, extraiu o pacote em pasta temporária e confirmou executável e atalho do Menu Iniciar. O instalador também concluiu o teste `--self-test-install` com código 0.
 - A comparação da configuração de cabeçalhos verificou User-Agent e Referer nos objetos de requisição; não foi feita requisição de rede.
