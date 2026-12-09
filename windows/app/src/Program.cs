@@ -445,6 +445,8 @@ namespace XenaTV.Windows
                 }
                 else if (line.Length > 0 && !line.StartsWith("#", StringComparison.Ordinal) && name != null)
                 {
+                    if (items.Count >= MaxItems)
+                        throw new InvalidDataException("A playlist excede o limite de 1.000.000 de itens.");
                     string uri = ResolveMediaAddress(line, source);
                     string type = InferM3uType(group, name, uri);
                     string id = !String.IsNullOrWhiteSpace(tvgId)
@@ -457,7 +459,6 @@ namespace XenaTV.Windows
                         UserAgent = userAgent, Referer = referer
                     });
                     name = null;
-                    if (items.Count > MaxItems) throw new InvalidDataException("A playlist excede o limite de 1.000.000 de itens.");
                     if (progress != null && items.Count % 5000 == 0) progress(items.Count);
                 }
             }
@@ -626,14 +627,14 @@ namespace XenaTV.Windows
                     string url = !String.IsNullOrWhiteSpace(direct)
                         ? ValidateHttpAddress(direct, "A URL direta do episódio")
                         : BuildStreamUri(source, "series", id, ext);
+                    if (result.Count >= MaxItems)
+                        throw new InvalidDataException("A série excede o limite de 1.000.000 de episódios.");
                     result.Add(new CatalogItem {
                         Id = Hash(source.Id + "|episode|" + seriesId + "|" + id), SourceId = source.Id,
                         Name = seriesName + " · T" + seasonNumber.ToString("00") + "E" + episodeNumber.ToString("00") + " · " + episodeName,
                         Type = "Episode", Category = category, Url = url, ProviderId = id, ParentId = seriesId,
                         Season = seasonNumber, Episode = episodeNumber, UserAgent = source.UserAgent, Referer = source.Referer
                     });
-                    if (result.Count > MaxItems)
-                        throw new InvalidDataException("A série excede o limite de 1.000.000 de episódios.");
                 }
             }
             return result;
@@ -655,12 +656,13 @@ namespace XenaTV.Windows
                 string ext = Value(Get(data, "container_extension"), type == "Live" ? "ts" : "mp4");
                 string url = type == "Series" ? "" : BuildStreamUri(source, path, providerId, ext);
                 string logo = Value(Get(data, type == "Series" ? "cover" : "stream_icon"), "");
+                if (output.Count >= MaxItems)
+                    throw new InvalidDataException("O catálogo excede o limite de 1.000.000 de itens.");
                 output.Add(new CatalogItem {
                     Id = Hash(source.Id + "|" + type + "|" + providerId), SourceId = source.Id,
                     Name = name, Type = type, Category = category, Url = url, Logo = logo,
                     ProviderId = providerId, UserAgent = source.UserAgent, Referer = source.Referer
                 });
-                if (output.Count > MaxItems) throw new InvalidDataException("O catálogo excede o limite de 1.000.000 de itens.");
                 if (progress != null && output.Count % 5000 == 0) progress(output.Count);
             }
             if (progress != null) progress(output.Count);
@@ -739,14 +741,24 @@ namespace XenaTV.Windows
             }
         }
 
-        private sealed class LimitedReadStream : Stream
+        internal sealed class LimitedReadStream : Stream
         {
             private readonly Stream _inner;
             private readonly long _limit;
             private long _read;
-            public LimitedReadStream(Stream inner, long limit) { _inner = inner; _limit = limit; }
+            public LimitedReadStream(Stream inner, long limit)
+            {
+                if (inner == null) throw new ArgumentNullException("inner");
+                if (limit < 0) throw new ArgumentOutOfRangeException("limit");
+                _inner = inner; _limit = limit;
+            }
             public override int Read(byte[] buffer, int offset, int count)
             {
+                if (buffer == null) throw new ArgumentNullException("buffer");
+                if (offset < 0) throw new ArgumentOutOfRangeException("offset");
+                if (count < 0) throw new ArgumentOutOfRangeException("count");
+                if (buffer.Length - offset < count) throw new ArgumentException("Offset e count excedem o tamanho do buffer.");
+                if (count == 0) return 0;
                 int allowed = (int)Math.Min(count, _limit - _read + 1);
                 if (allowed <= 0) throw new InvalidDataException("A resposta excedeu o limite local de 512 MB.");
                 int countRead = _inner.Read(buffer, offset, allowed);
@@ -769,6 +781,25 @@ namespace XenaTV.Windows
             public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
             public override void SetLength(long value) { throw new NotSupportedException(); }
             public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) _inner.Dispose();
+                base.Dispose(disposing);
+            }
+        }
+
+        internal static bool VerifyLimitedReadStreamContract()
+        {
+            MemoryStream inner = new MemoryStream(new byte[] { 1, 2, 3 });
+            LimitedReadStream limited = new LimitedReadStream(inner, 2);
+            byte[] buffer = new byte[4];
+            bool zeroRead = limited.Read(buffer, 0, 0) == 0;
+            bool boundaryRead = limited.Read(buffer, 0, 2) == 2;
+            bool overflowRejected = false;
+            try { limited.ReadByte(); }
+            catch (InvalidDataException) { overflowRejected = true; }
+            limited.Dispose();
+            return zeroRead && boundaryRead && overflowRejected && !inner.CanRead;
         }
 
         private static object GetJson(Uri url, Source source, CancellationToken cancellationToken = default(CancellationToken))
@@ -2028,6 +2059,8 @@ namespace XenaTV.Windows
                 }
                 Check(importCancellationObserved, "parser M3U interrompe imediatamente quando cancelado", ref failures);
                 Check(items.Select(i => i.Id).Distinct().Count() == items.Count, "identidade sem colisão nesta fixture", ref failures);
+                Check(CatalogImport.VerifyLimitedReadStreamContract(),
+                    "stream limitado respeita leitura zero, limite e descarte do stream interno", ref failures);
                 List<CatalogItem> quotedCommaItems = CatalogImport.ParseM3u(
                     "#EXTM3U\n#EXTINF:-1 tvg-name=\"Título, Original\" group-title=\"Filmes, Drama\",Nome exibido\nhttps://example.test/movie/quoted/1.mp4",
                     new Source { Id = "quoted-comma", Kind = "M3U_URL", Address = "https://example.test/list.m3u" });
