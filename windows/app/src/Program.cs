@@ -526,9 +526,9 @@ namespace XenaTV.Windows
                 CatalogItem episode = items[i];
                 if (episode == null || episode.Type != "Episode") continue;
                 Match match = EpisodePattern.Match(episode.Name ?? "");
-                string seriesName = match.Success
-                    ? (episode.Name ?? "").Substring(0, match.Index).Trim(' ', '-', '–', '—', '_', ':', '|', '.')
-                    : "";
+                if (!match.Success) continue;
+                string seriesName = (episode.Name ?? "").Substring(0, match.Index)
+                    .Trim(' ', '-', '–', '—', '_', ':', '|', '.');
                 string category = String.IsNullOrWhiteSpace(episode.Category) ? "Sem categoria" : episode.Category;
                 if (String.IsNullOrWhiteSpace(seriesName))
                 {
