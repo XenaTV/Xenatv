@@ -221,8 +221,9 @@ namespace XenaTV.Windows
 
     internal static class CatalogImport
     {
-        private const int MaxItems = 250000;
+        private const int MaxItems = 1000000;
         private const int MaxResponseBytes = 100 * 1024 * 1024;
+        private const int MaxM3uResponseBytes = 512 * 1024 * 1024;
         private static readonly Regex Attribute = new Regex(@"([\w-]+)=""([^""]*)""", RegexOptions.Compiled);
         private static readonly Regex EpisodePattern = new Regex(@"(?:^|[^A-Z0-9])S(\d{1,2})E(\d{1,3})(?:[^0-9]|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
@@ -230,14 +231,13 @@ namespace XenaTV.Windows
         {
             if (source.Kind == "M3U_FILE")
             {
-                string text = File.ReadAllText(source.Address, Encoding.UTF8);
-                return ParseM3u(text, source);
+                using (StreamReader reader = new StreamReader(source.Address, Encoding.UTF8, true))
+                    return ParseM3u(reader, source);
             }
             if (source.Kind == "M3U_URL")
             {
                 RequireHttpUri(source.Address, "A URL da playlist remota");
-                string text = GetText(source.Address, source);
-                return ParseM3u(text, source);
+                return GetM3uItems(source.Address, source);
             }
             if (source.Kind == "XTREAM") return ImportXtream(source);
             throw new InvalidOperationException("Tipo de fonte não suportado.");
@@ -245,9 +245,16 @@ namespace XenaTV.Windows
 
         public static List<CatalogItem> ParseM3u(string text, Source source)
         {
+            using (StringReader reader = new StringReader(text ?? ""))
+                return ParseM3u(reader, source);
+        }
+
+        private static List<CatalogItem> ParseM3u(TextReader reader, Source source)
+        {
             List<CatalogItem> items = new List<CatalogItem>();
             string name = null, group = "", tvgId = "", logo = "", userAgent = source.UserAgent, referer = source.Referer;
-            foreach (string raw in text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            string raw;
+            while ((raw = reader.ReadLine()) != null)
             {
                 string line = raw.Trim();
                 if (line.StartsWith("#EXTINF", StringComparison.OrdinalIgnoreCase))
@@ -289,7 +296,7 @@ namespace XenaTV.Windows
                         UserAgent = userAgent, Referer = referer
                     });
                     name = null;
-                    if (items.Count > MaxItems) throw new InvalidDataException("A playlist excede o limite seguro de 250.000 itens.");
+                    if (items.Count > MaxItems) throw new InvalidDataException("A playlist excede o limite de 1.000.000 de itens.");
                 }
             }
             return items;
@@ -299,9 +306,9 @@ namespace XenaTV.Windows
         {
             string text = (group + " " + name).ToLowerInvariant();
             Match episode = EpisodePattern.Match(name);
-            if (episode.Success || HasAny(text, "série", "series", "temporada", "episódio", "episode", "season"))
+            if (episode.Success || HasAny(text, "série", "series", "serie", "seriado", "temporada", "episódio", "episode", "season", "tv show", "tv shows"))
                 return "Episode";
-            if (HasAny(text, "filme", "filmes", "movie", "movies", "vod", "cinema")) return "Movie";
+            if (HasAny(text, "filme", "filmes", "movie", "movies", "vod", "cinema", "longa-metragem")) return "Movie";
             if (HasAny(text, "ao vivo", "live", "canais", "channel", "tv", "esporte", "news")) return "Live";
             string extension = "";
             try { extension = Path.GetExtension(new Uri(uri).AbsolutePath).ToLowerInvariant(); } catch { }
@@ -377,7 +384,7 @@ namespace XenaTV.Windows
             AppendXtreamRows(result, source, GetJson(BuildApiUri(source, "get_live_streams"), source), liveCategories, "Live", "live");
             AppendXtreamRows(result, source, GetJson(BuildApiUri(source, "get_vod_streams"), source), vodCategories, "Movie", "movie");
             AppendXtreamRows(result, source, GetJson(BuildApiUri(source, "get_series"), source), seriesCategories, "Series", "series");
-            if (result.Count > MaxItems) throw new InvalidDataException("O catálogo excede o limite seguro de 250.000 itens.");
+            if (result.Count > MaxItems) throw new InvalidDataException("O catálogo excede o limite de 1.000.000 de itens.");
             return result;
         }
 
@@ -453,7 +460,7 @@ namespace XenaTV.Windows
                     Name = name, Type = type, Category = category, Url = url, Logo = logo,
                     ProviderId = providerId, UserAgent = source.UserAgent, Referer = source.Referer
                 });
-                if (output.Count > MaxItems) throw new InvalidDataException("O catálogo excede o limite seguro de 250.000 itens.");
+                if (output.Count > MaxItems) throw new InvalidDataException("O catálogo excede o limite de 1.000.000 de itens.");
             }
         }
 
@@ -504,22 +511,54 @@ namespace XenaTV.Windows
             return new UriBuilder(input) { Path = path, Query = "", Fragment = "" }.Uri;
         }
 
-        private static string GetText(string url, Source source)
+        private static List<CatalogItem> GetM3uItems(string url, Source source)
         {
             try
             {
                 HttpWebRequest request = CreateRequest(url, source);
                 using (WebResponse response = request.GetResponse())
                 using (Stream stream = response.GetResponseStream())
-                using (MemoryStream buffer = ReadLimited(stream, MaxResponseBytes))
-                using (StreamReader reader = new StreamReader(new MemoryStream(buffer.ToArray()), Encoding.UTF8, true))
-                    return reader.ReadToEnd();
+                using (Stream limited = new LimitedReadStream(stream, MaxM3uResponseBytes))
+                using (StreamReader reader = new StreamReader(limited, Encoding.UTF8, true))
+                    return ParseM3u(reader, source);
             }
             catch (WebException ex)
             {
                 HttpWebResponse response = ex.Response as HttpWebResponse;
                 throw new CatalogRequestException("Playlist M3U", response == null ? (HttpStatusCode?)null : response.StatusCode, ex);
             }
+        }
+
+        private sealed class LimitedReadStream : Stream
+        {
+            private readonly Stream _inner;
+            private readonly long _limit;
+            private long _read;
+            public LimitedReadStream(Stream inner, long limit) { _inner = inner; _limit = limit; }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                int allowed = (int)Math.Min(count, _limit - _read + 1);
+                if (allowed <= 0) throw new InvalidDataException("A resposta excedeu o limite local de 512 MB.");
+                int countRead = _inner.Read(buffer, offset, allowed);
+                _read += countRead;
+                if (_read > _limit) throw new InvalidDataException("A resposta excedeu o limite local de 512 MB.");
+                return countRead;
+            }
+            public override int ReadByte()
+            {
+                int value = _inner.ReadByte();
+                if (value >= 0 && ++_read > _limit) throw new InvalidDataException("A resposta excedeu o limite local de 512 MB.");
+                return value;
+            }
+            public override bool CanRead { get { return true; } }
+            public override bool CanSeek { get { return false; } }
+            public override bool CanWrite { get { return false; } }
+            public override long Length { get { throw new NotSupportedException(); } }
+            public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+            public override void SetLength(long value) { throw new NotSupportedException(); }
+            public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
         }
 
         private static object GetJson(Uri url, Source source)
