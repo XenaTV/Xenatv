@@ -1451,6 +1451,7 @@ namespace XenaTV.Windows
         {
             if (index < 0 || index >= _items.Count) return;
             CatalogItem item = _items[index];
+            if (item.Type == "Series") return; // Series containers are navigation folders, not media to reclassify.
             ContextMenuStrip menu = new ContextMenuStrip();
             ToolStripMenuItem classify = new ToolStripMenuItem("Classificar como");
             AddTypeChoice(classify, item, "Live", "TV ao vivo");
