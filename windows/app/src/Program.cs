@@ -57,6 +57,14 @@ namespace XenaTV.Windows
             Sources = new List<Source>();
             Items = new List<CatalogItem>();
         }
+
+        public void Normalize()
+        {
+            if (Sources == null) Sources = new List<Source>();
+            else Sources = Sources.Where(source => source != null).ToList();
+            if (Items == null) Items = new List<CatalogItem>();
+            else Items = Items.Where(item => item != null).ToList();
+        }
     }
 
     internal static class AppStore
@@ -1742,6 +1750,7 @@ namespace XenaTV.Windows
                 AppState loaded = await Task.Run(() => AppStore.Load());
                 if (IsDisposed || _closing) return;
                 _state = loaded ?? new AppState();
+                _state.Normalize();
                 _stateLoading = false;
                 SetImportControls(true);
                 _status.Text = _state.Items.Count == 0
@@ -2262,6 +2271,18 @@ namespace XenaTV.Windows
         public static int Run()
         {
             int failures = 0;
+            AppState incompleteState = new AppState { Sources = null, Items = null };
+            incompleteState.Normalize();
+            Check(incompleteState.Sources != null && incompleteState.Items != null &&
+                incompleteState.Sources.Count == 0 && incompleteState.Items.Count == 0,
+                "normalização do estado local inicializa coleções ausentes", ref failures);
+            AppState nullableState = new AppState {
+                Sources = new List<Source> { null, new Source { Id = "valid-source" } },
+                Items = new List<CatalogItem> { null, new CatalogItem { Id = "valid-item" } }
+            };
+            nullableState.Normalize();
+            Check(nullableState.Sources.Count == 1 && nullableState.Items.Count == 1,
+                "normalização remove registros nulos do catálogo restaurado", ref failures);
             Source source = new Source { Id = "source-fixture", Kind = "M3U_FILE", Address = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "synthetic-library.m3u")), Name = "Fixture local" };
             try
             {
