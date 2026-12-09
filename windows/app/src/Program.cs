@@ -2333,7 +2333,7 @@ namespace XenaTV.Windows
                 Source redirectedM3u = CatalogImport.ForM3uResponse(remoteM3u,
                     new Uri("https://cdn.example.test/path/sub/library.m3u"));
                 List<CatalogItem> redirectedItems = CatalogImport.ParseM3u(
-                    "#EXTM3U\\n#EXTINF:-1 group-title=\\\"Canais\\\",Canal após redirecionamento\\n../streams/live.m3u8",
+                    "#EXTM3U\n#EXTINF:-1 group-title=\"Canais\",Canal após redirecionamento\n../streams/live.m3u8",
                     redirectedM3u);
                 Check(redirectedM3u.Address == "https://cdn.example.test/path/sub/library.m3u" &&
                     redirectedItems.Count == 1 && redirectedItems[0].Url == "https://cdn.example.test/path/streams/live.m3u8",
