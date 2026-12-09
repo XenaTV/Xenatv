@@ -511,8 +511,44 @@ namespace XenaTV.Windows
                 }
             }
             cancellationToken.ThrowIfCancellationRequested();
+            AddM3uSeriesContainers(items, source, cancellationToken);
             if (progress != null) progress(items.Count);
             return items;
+        }
+
+        private static void AddM3uSeriesContainers(List<CatalogItem> items, Source source, CancellationToken cancellationToken)
+        {
+            Dictionary<string, CatalogItem> seriesByKey = new Dictionary<string, CatalogItem>(StringComparer.OrdinalIgnoreCase);
+            int originalCount = items.Count;
+            for (int i = 0; i < originalCount; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                CatalogItem episode = items[i];
+                if (episode == null || episode.Type != "Episode") continue;
+                Match match = EpisodePattern.Match(episode.Name ?? "");
+                if (!match.Success) continue;
+
+                string seriesName = (episode.Name ?? "").Substring(0, match.Index)
+                    .Trim(' ', '-', '–', '—', '_', ':', '|', '.');
+                if (String.IsNullOrWhiteSpace(seriesName)) continue;
+
+                string category = String.IsNullOrWhiteSpace(episode.Category) ? "Sem categoria" : episode.Category;
+                string key = category + "\n" + seriesName;
+                CatalogItem series;
+                if (!seriesByKey.TryGetValue(key, out series))
+                {
+                    if (items.Count + seriesByKey.Count >= MaxItems)
+                        throw new InvalidDataException("O catálogo excede o limite de 1.000.000 de itens após agrupar séries M3U.");
+                    string id = Hash(source.Id + "|m3u-series|" + key);
+                    series = new CatalogItem {
+                        Id = id, SourceId = source.Id, Name = seriesName, Type = "Series",
+                        Category = category, Url = "", ProviderId = id, Logo = episode.Logo
+                    };
+                    seriesByKey.Add(key, series);
+                }
+                episode.ParentId = series.ProviderId;
+            }
+            items.AddRange(seriesByKey.Values);
         }
 
         private static int FindExtinfSeparator(string line)
@@ -1013,7 +1049,7 @@ namespace XenaTV.Windows
                 string type = item.Type ?? "";
                 string itemCategory = item.Category ?? "";
                 string name = item.Name ?? "";
-                bool inSection = section == "All" || type == section || (section == "Series" && type == "Episode");
+                bool inSection = section == "All" || type == section || (section == "Series" && type == "Episode" && String.IsNullOrEmpty(item.ParentId));
                 if (!String.IsNullOrEmpty(focusedSeriesId))
                     inSection = type == "Episode" && String.Equals(item.SourceId, focusedSeriesSourceId, StringComparison.Ordinal) &&
                         String.Equals(item.ParentId, focusedSeriesId, StringComparison.Ordinal);
@@ -1940,6 +1976,21 @@ namespace XenaTV.Windows
                 if (_loadingEpisodes || _importCancellation != null || _reclassifying) return;
                 Source source = _state.Sources.FirstOrDefault(s => s.Id == item.SourceId);
                 if (source == null) return;
+                if (!String.Equals(source.Kind, "XTREAM", StringComparison.Ordinal))
+                {
+                    _section = "Series";
+                    _sectionTitle.Text = "SÉRIES · " + item.Name;
+                    _focusedSeriesSourceId = item.SourceId;
+                    _focusedSeriesId = item.ProviderId;
+                    UpdateNavigationSelection();
+                    RefreshCatalogAsync(true);
+                    int availableEpisodes = _state.Items.Count(candidate =>
+                        candidate.Type == "Episode" &&
+                        String.Equals(candidate.SourceId, item.SourceId, StringComparison.Ordinal) &&
+                        String.Equals(candidate.ParentId, item.ProviderId, StringComparison.Ordinal));
+                    _status.Text = availableEpisodes.ToString("N0") + " episódios nesta série.";
+                    return;
+                }
                 _loadingEpisodes = true;
                 CancellationTokenSource episodeCancellation = new CancellationTokenSource();
                 _episodeCancellation = episodeCancellation;
@@ -2171,13 +2222,20 @@ namespace XenaTV.Windows
             {
                 string m3u = File.ReadAllText(source.Address, Encoding.UTF8);
                 List<CatalogItem> items = CatalogImport.ParseM3u(m3u, source);
-                Check(items.Count == 3, "M3U fixture: 3 itens", ref failures);
+                Check(items.Count == 4, "M3U fixture: 3 mídias e 1 pasta de série", ref failures);
                 Check(items.Any(i => i.Type == "Live"), "classificação de TV ao vivo", ref failures);
                 Check(items.Any(i => i.Type == "Movie"), "classificação de filme", ref failures);
-                Check(items.Any(i => i.Type == "Episode"), "classificação de episódio", ref failures);
+                CatalogItem m3uSeries = items.FirstOrDefault(i => i.Type == "Series");
+                CatalogItem m3uEpisode = items.FirstOrDefault(i => i.Type == "Episode");
+                Check(m3uSeries != null && m3uEpisode != null && m3uEpisode.ParentId == m3uSeries.ProviderId,
+                    "M3U agrupa episódios em uma pasta de série navegável", ref failures);
+                Check(CatalogView.Filter(items, "Series", "", "", CancellationToken.None).Count == 1,
+                    "área Séries mostra pastas, não episódios soltos duplicados", ref failures);
+                Check(CatalogView.Filter(items, "Series", "", "", CancellationToken.None, source.Id, m3uSeries == null ? "" : m3uSeries.ProviderId).Count == 1,
+                    "pasta M3U abre os episódios associados", ref failures);
                 int reportedProgress = -1;
                 List<CatalogItem> progressItems = CatalogImport.ParseM3u(m3u, source, CancellationToken.None, count => reportedProgress = count);
-                Check(progressItems.Count == 3 && reportedProgress == 3, "parser M3U informa contagem final do progresso", ref failures);
+                Check(progressItems.Count == 4 && reportedProgress == 4, "parser M3U informa mídias e pastas no progresso final", ref failures);
                 bool importCancellationObserved = false;
                 using (CancellationTokenSource cancelledImport = new CancellationTokenSource())
                 {
