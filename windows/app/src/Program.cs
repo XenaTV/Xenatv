@@ -768,7 +768,7 @@ namespace XenaTV.Windows
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern int libvlc_media_player_play(IntPtr player);
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
-        private static extern void libvlc_media_player_pause(IntPtr player);
+        private static extern void libvlc_media_player_set_pause(IntPtr player, int doPause);
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern void libvlc_media_player_stop(IntPtr player);
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
@@ -834,7 +834,10 @@ namespace XenaTV.Windows
 
         public static void Pause()
         {
-            if (_player != IntPtr.Zero) libvlc_media_player_pause(_player);
+            if (_player == IntPtr.Zero) return;
+            // LibVLC state 4 is Paused; set_pause avoids relying on toggle semantics.
+            int state = libvlc_media_player_get_state(_player);
+            libvlc_media_player_set_pause(_player, state == 4 ? 0 : 1);
         }
 
         public static void Stop()
