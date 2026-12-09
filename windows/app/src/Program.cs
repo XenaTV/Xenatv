@@ -219,6 +219,44 @@ namespace XenaTV.Windows
         }
     }
 
+    internal static class CatalogReclassification
+    {
+        private static readonly HashSet<string> AllowedTypes = new HashSet<string>(new[] { "Live", "Movie", "Episode" }, StringComparer.Ordinal);
+
+        public static AppState ChangeType(AppState state, CatalogItem selected, string newType)
+        {
+            if (state == null || selected == null) throw new ArgumentNullException();
+            if (!AllowedTypes.Contains(newType ?? "")) throw new InvalidOperationException("Tipo de catálogo inválido.");
+
+            int selectedIndex = -1;
+            for (int i = 0; i < state.Items.Count; i++)
+            {
+                if (Object.ReferenceEquals(state.Items[i], selected))
+                {
+                    selectedIndex = i;
+                    break;
+                }
+            }
+            if (selectedIndex < 0)
+            {
+                selectedIndex = state.Items.FindIndex(item =>
+                    String.Equals(item.SourceId, selected.SourceId, StringComparison.Ordinal) &&
+                    String.Equals(item.Id, selected.Id, StringComparison.Ordinal) &&
+                    String.Equals(item.Url, selected.Url, StringComparison.Ordinal));
+            }
+            if (selectedIndex < 0) throw new InvalidOperationException("O item selecionado não pertence mais ao catálogo atual.");
+
+            List<CatalogItem> copy = state.Items.Select(item => new CatalogItem {
+                Id = item.Id, SourceId = item.SourceId, Name = item.Name, Type = item.Type,
+                Category = item.Category, Url = item.Url, TvgId = item.TvgId, Logo = item.Logo,
+                UserAgent = item.UserAgent, Referer = item.Referer, ProviderId = item.ProviderId,
+                ParentId = item.ParentId, Season = item.Season, Episode = item.Episode
+            }).ToList();
+            copy[selectedIndex].Type = newType;
+            return new AppState { Sources = state.Sources.ToList(), Items = copy };
+        }
+    }
+
     internal static class CatalogImport
     {
         private const int MaxItems = 1000000;
@@ -933,6 +971,7 @@ namespace XenaTV.Windows
         private int _selectedIndex = -1;
         private int _hoverIndex = -1;
         public event Action<CatalogItem> ItemActivated;
+        public event Action<CatalogItem, string> ItemReclassifyRequested;
 
         public IList<CatalogItem> Items
         {
@@ -1103,10 +1142,37 @@ namespace XenaTV.Windows
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button != MouseButtons.Left) return;
+            if (e.Button != MouseButtons.Left && e.Button != MouseButtons.Right) return;
             Focus();
             int index = HitTest(e.Location);
-            if (index >= 0) { _selectedIndex = index; Invalidate(); }
+            if (index < 0) return;
+            _selectedIndex = index;
+            Invalidate();
+            if (e.Button == MouseButtons.Right) ShowReclassificationMenu(index, e.Location);
+        }
+
+        private void ShowReclassificationMenu(int index, Point location)
+        {
+            if (index < 0 || index >= _items.Count) return;
+            CatalogItem item = _items[index];
+            ContextMenuStrip menu = new ContextMenuStrip();
+            ToolStripMenuItem classify = new ToolStripMenuItem("Classificar como");
+            AddTypeChoice(classify, item, "Live", "TV ao vivo");
+            AddTypeChoice(classify, item, "Movie", "Filme");
+            AddTypeChoice(classify, item, "Episode", "Episódio / série");
+            menu.Items.Add(classify);
+            menu.Closed += delegate { menu.Dispose(); };
+            menu.Show(this, location);
+        }
+
+        private void AddTypeChoice(ToolStripMenuItem parent, CatalogItem item, string type, string caption)
+        {
+            ToolStripMenuItem choice = new ToolStripMenuItem(caption) { Checked = String.Equals(item.Type, type, StringComparison.Ordinal), Enabled = !String.Equals(item.Type, type, StringComparison.Ordinal) };
+            choice.Click += delegate {
+                Action<CatalogItem, string> handler = ItemReclassifyRequested;
+                if (handler != null) handler(item, type);
+            };
+            parent.DropDownItems.Add(choice);
         }
 
         protected override void OnMouseDoubleClick(MouseEventArgs e)
@@ -1289,6 +1355,7 @@ namespace XenaTV.Windows
 
             _grid.Dock = DockStyle.Fill;
             _grid.ItemActivated += async delegate(CatalogItem item) { await PlayOrOpenSeriesAsync(item); };
+            _grid.ItemReclassifyRequested += async delegate(CatalogItem item, string type) { await ReclassifyItemAsync(item, type); };
             content.Controls.Add(_grid, 0, 2);
 
             TableLayoutPanel player = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Color.FromArgb(5, 5, 8), Margin = new Padding(0, 12, 0, 0) };
@@ -1499,6 +1566,29 @@ namespace XenaTV.Windows
                     "XenaTV · Importação", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally { SetImportControls(true); }
+        }
+
+        private async Task ReclassifyItemAsync(CatalogItem item, string newType)
+        {
+            if (item == null) return;
+            try
+            {
+                AppState candidate = CatalogReclassification.ChangeType(_state, item, newType);
+                await Task.Run(() => AppStore.Save(candidate));
+                _state = candidate;
+                RefreshCatalogAsync(true);
+                _status.Text = "Classificação salva: " + item.Name + " → " + DisplayType(newType) + ".";
+            }
+            catch (Exception ex)
+            {
+                Source source = _state.Sources.FirstOrDefault(s => s.Id == item.SourceId);
+                string logPath = AppDiagnostics.Write("catalog-reclassify", ex, source, item);
+                string detail = AppDiagnostics.SafeSummary(ex, source, item);
+                _status.Text = "Não foi possível salvar a classificação: " + detail;
+                string logNotice = logPath == null ? "" : "\nDiagnóstico local: " + logPath;
+                MessageBox.Show(this, "A classificação não foi alterada. " + detail + logNotice,
+                    "XenaTV · Catálogo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
         private void SetImportControls(bool enabled)
@@ -1816,6 +1906,22 @@ namespace XenaTV.Windows
                 Check(mergedEpisodes.Items.Count == 2 && mergedEpisodes.Items.Any(i => i.SourceId == "other-source" && i.ProviderId == "episode-b") &&
                     mergedEpisodes.Items.Any(i => i.SourceId == xtream.Id && i.ProviderId == "401"),
                     "substituição de episódios mantém outra fonte com o mesmo series_id", ref failures);
+                CatalogItem uncertain = new CatalogItem { Id = "same-id", SourceId = "source-a", Name = "Item ambíguo", Type = "Unknown", Url = "https://example.test/item/1", Category = "Diversos", UserAgent = "agent", Referer = "referer" };
+                CatalogItem otherSource = new CatalogItem { Id = "same-id", SourceId = "source-b", Name = "Outro item", Type = "Unknown", Url = "https://example.test/item/1" };
+                AppState classificationState = new AppState {
+                    Sources = new List<Source> { new Source { Id = "source-a" }, new Source { Id = "source-b" } },
+                    Items = new List<CatalogItem> { uncertain, otherSource }
+                };
+                AppState classified = CatalogReclassification.ChangeType(classificationState, uncertain, "Movie");
+                Check(classified.Items[0].Type == "Movie" && classified.Items[1].Type == "Unknown",
+                    "reclassificação altera somente o item selecionado, sem misturar fontes", ref failures);
+                Check(classificationState.Items[0].Type == "Unknown" && classified.Items[0].Url == uncertain.Url &&
+                    classified.Items[0].UserAgent == uncertain.UserAgent && classified.Items[0].Referer == uncertain.Referer,
+                    "reclassificação é transacional e preserva URL e cabeçalhos", ref failures);
+                bool invalidClassificationRejected = false;
+                try { CatalogReclassification.ChangeType(classificationState, uncertain, "Series"); }
+                catch (InvalidOperationException) { invalidClassificationRejected = true; }
+                Check(invalidClassificationRejected, "reclassificação rejeita tipos não suportados", ref failures);
                 List<CatalogItem> viewItems = new List<CatalogItem> {
                     new CatalogItem { Name = "Canal 1", Type = "Live", Category = "Esportes" },
                     new CatalogItem { Name = "Filme 1", Type = "Movie", Category = "Ação" },
