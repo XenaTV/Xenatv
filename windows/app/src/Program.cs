@@ -1394,6 +1394,7 @@ namespace XenaTV.Windows
         private Button _cancelImportButton;
         private CancellationTokenSource _importCancellation;
         private bool _reclassifying;
+        private bool _loadingEpisodes;
         private readonly Dictionary<string, Button> _sectionButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
         private List<CatalogItem> _visible = new List<CatalogItem>();
         private CancellationTokenSource _catalogFilterCancellation;
@@ -1693,7 +1694,7 @@ namespace XenaTV.Windows
 
         private async Task ImportSourceAsync(Source incoming)
         {
-            if (_importCancellation != null || _reclassifying) return;
+            if (_importCancellation != null || _reclassifying || _loadingEpisodes) return;
             _importCancellation = new CancellationTokenSource();
             CancellationToken importToken = _importCancellation.Token;
             SetImportControls(false);
@@ -1754,7 +1755,7 @@ namespace XenaTV.Windows
 
         private async Task ReclassifyItemAsync(CatalogItem item, string newType)
         {
-            if (item == null || _importCancellation != null || _reclassifying) return;
+            if (item == null || _importCancellation != null || _reclassifying || _loadingEpisodes) return;
             _reclassifying = true;
             try
             {
@@ -1791,8 +1792,10 @@ namespace XenaTV.Windows
             if (item == null) return;
             if (item.Type == "Series" && String.IsNullOrWhiteSpace(item.Url))
             {
+                if (_loadingEpisodes || _importCancellation != null || _reclassifying) return;
                 Source source = _state.Sources.FirstOrDefault(s => s.Id == item.SourceId);
                 if (source == null) return;
+                _loadingEpisodes = true;
                 _catalogRefreshVersion++;
                 CancelCatalogFilter();
                 _status.Text = "Carregando episódios da série…";
@@ -1819,6 +1822,7 @@ namespace XenaTV.Windows
                     MessageBox.Show(this, "Não foi possível carregar os episódios: " + detail + "\nO catálogo anterior foi preservado." + logNotice,
                         "XenaTV · Séries", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
+                finally { _loadingEpisodes = false; }
                 return;
             }
             if (String.IsNullOrWhiteSpace(item.Url)) return;
