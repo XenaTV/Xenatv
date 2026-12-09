@@ -74,3 +74,11 @@ Write-Output "Aplicativo compilado: $exe"
 Write-Output "Pacote portátil: $(Join-Path $releaseDir $portableName)"
 Write-Output "Instalador por usuário: $setupExe"
 Write-Output 'O player requer VLC 64-bit instalado no Windows; nenhum runtime foi empacotado.'
+
+$artifacts = @($exe, $portable, $setupExe)
+Write-Output 'Tamanhos e hashes SHA-256 dos artefatos recém-gerados:'
+foreach ($artifact in $artifacts) {
+    $file = Get-Item -LiteralPath $artifact
+    $hash = Get-FileHash -LiteralPath $artifact -Algorithm SHA256
+    Write-Output ("{0} | {1} bytes | SHA256 {2}" -f $file.Name, $file.Length, $hash.Hash)
+}
