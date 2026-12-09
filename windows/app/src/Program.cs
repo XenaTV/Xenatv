@@ -649,7 +649,15 @@ namespace XenaTV.Windows
 
         public static List<CatalogItem> LoadEpisodes(Source source, string seriesId, string seriesName)
         {
-            return ParseEpisodes(GetJson(BuildApiUri(source, "get_series_info", "series_id=" + Uri.EscapeDataString(seriesId)), source), source, seriesId, seriesName);
+            return LoadEpisodes(source, seriesId, seriesName, CancellationToken.None);
+        }
+
+        public static List<CatalogItem> LoadEpisodes(Source source, string seriesId, string seriesName, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            object response = GetJson(BuildApiUri(source, "get_series_info", "series_id=" + Uri.EscapeDataString(seriesId)), source, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            return ParseEpisodes(response, source, seriesId, seriesName);
         }
 
         private static List<CatalogItem> ParseEpisodes(object response, Source source, string seriesId, string seriesName)
@@ -1482,6 +1490,7 @@ namespace XenaTV.Windows
         private readonly List<Button> _importButtons = new List<Button>();
         private Button _cancelImportButton;
         private CancellationTokenSource _importCancellation;
+        private CancellationTokenSource _episodeCancellation;
         private bool _reclassifying;
         private bool _loadingEpisodes;
         private bool _stateLoading = true;
@@ -1636,6 +1645,7 @@ namespace XenaTV.Windows
                 _catalogRefreshVersion++;
                 CancelCatalogFilter();
                 if (_importCancellation != null) _importCancellation.Cancel();
+                CancelEpisodeLoad();
                 LibVlcPlayer.Dispose();
             };
         }
@@ -1673,6 +1683,7 @@ namespace XenaTV.Windows
             Button button = StyledButton(caption, key == "Live");
             _sectionButtons[key] = button;
             button.Width = 188; button.Click += delegate {
+                CancelEpisodeLoad();
                 _focusedSeriesSourceId = null; _focusedSeriesId = null;
                 _section = key; _sectionTitle.Text = caption; UpdateNavigationSelection(); RefreshCatalogAsync(true);
             };
@@ -1911,6 +1922,12 @@ namespace XenaTV.Windows
             UseWaitCursor = waitCursor && !enabled;
         }
 
+        private void CancelEpisodeLoad()
+        {
+            CancellationTokenSource active = _episodeCancellation;
+            if (active != null && !active.IsCancellationRequested) active.Cancel();
+        }
+
         private async Task PlayOrOpenSeriesAsync(CatalogItem item)
         {
             if (_stateLoading || _stateLoadFailed || item == null) return;
@@ -1920,17 +1937,21 @@ namespace XenaTV.Windows
                 Source source = _state.Sources.FirstOrDefault(s => s.Id == item.SourceId);
                 if (source == null) return;
                 _loadingEpisodes = true;
+                CancellationTokenSource episodeCancellation = new CancellationTokenSource();
+                _episodeCancellation = episodeCancellation;
+                CancellationToken episodeToken = episodeCancellation.Token;
                 _catalogRefreshVersion++;
                 CancelCatalogFilter();
                 _status.Text = "Carregando episódios da série…";
                 try
                 {
-                    List<CatalogItem> episodes = await Task.Run(() => CatalogImport.LoadEpisodes(source, item.ProviderId, item.Name));
+                    List<CatalogItem> episodes = await Task.Run(() => CatalogImport.LoadEpisodes(source, item.ProviderId, item.Name, episodeToken), episodeToken);
+                    episodeToken.ThrowIfCancellationRequested();
                     if (IsDisposed) return;
                     if (episodes.Count == 0) throw new InvalidDataException("O provedor não retornou episódios para esta série.");
                     AppState candidate = CatalogMerge.ReplaceEpisodes(_state, item.SourceId, item.ProviderId, episodes);
                     await Task.Run(() => AppStore.Save(candidate));
-                    if (IsDisposed) return;
+                    if (IsDisposed || episodeToken.IsCancellationRequested) return;
                     _state = candidate;
                     _section = "Series"; _sectionTitle.Text = "SÉRIES · " + item.Name;
                     UpdateNavigationSelection();
@@ -1939,9 +1960,13 @@ namespace XenaTV.Windows
                     RefreshCatalogAsync(true);
                     _status.Text = episodes.Count.ToString("N0") + " episódios carregados.";
                 }
+                catch (OperationCanceledException)
+                {
+                    if (!IsDisposed && !_closing) _status.Text = "Carregamento de episódios cancelado.";
+                }
                 catch (Exception ex)
                 {
-                    if (IsDisposed) return;
+                    if (IsDisposed || _closing) return;
                     string logPath = AppDiagnostics.Write("series-episodes", ex, source, item);
                     string detail = AppDiagnostics.SafeSummary(ex, source, item);
                     _status.Text = "Falha ao carregar episódios: " + detail + " Catálogo preservado.";
@@ -1949,7 +1974,12 @@ namespace XenaTV.Windows
                     MessageBox.Show(this, "Não foi possível carregar os episódios: " + detail + "\nO catálogo anterior foi preservado." + logNotice,
                         "XenaTV · Séries", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
-                finally { _loadingEpisodes = false; }
+                finally
+                {
+                    _loadingEpisodes = false;
+                    if (Object.ReferenceEquals(_episodeCancellation, episodeCancellation)) _episodeCancellation = null;
+                    episodeCancellation.Dispose();
+                }
                 return;
             }
             if (String.IsNullOrWhiteSpace(item.Url)) return;
