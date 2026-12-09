@@ -737,12 +737,7 @@ namespace XenaTV.Windows
             SetDllDirectory(_vlcDirectory);
             Environment.SetEnvironmentVariable("VLC_PLUGIN_PATH", Path.Combine(_vlcDirectory, "plugins"));
             if (LoadLibrary(library) == IntPtr.Zero) throw new InvalidOperationException("Não foi possível carregar o runtime LibVLC instalado.");
-            string plugin = "--plugin-path=" + Path.Combine(_vlcDirectory, "plugins");
-            IntPtr arg = Utf8(plugin);
-            IntPtr argv = Marshal.AllocHGlobal(IntPtr.Size);
-            Marshal.WriteIntPtr(argv, arg);
-            try { _instance = libvlc_new(1, argv); }
-            finally { Marshal.FreeHGlobal(argv); Marshal.FreeHGlobal(arg); }
+            _instance = libvlc_new(0, IntPtr.Zero);
             if (_instance == IntPtr.Zero) throw new InvalidOperationException("LibVLC não inicializou.");
             _player = libvlc_media_player_new(_instance);
             if (_player == IntPtr.Zero) throw new InvalidOperationException("LibVLC não criou o player.");
