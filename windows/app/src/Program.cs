@@ -304,14 +304,33 @@ namespace XenaTV.Windows
 
         private static string InferM3uType(string group, string name, string uri)
         {
-            string text = (group + " " + name).ToLowerInvariant();
-            Match episode = EpisodePattern.Match(name);
-            if (episode.Success || HasAny(text, "série", "series", "serie", "seriado", "temporada", "episódio", "episode", "season", "tv show", "tv shows"))
+            string groupText = (group ?? "").ToLowerInvariant();
+            string nameText = (name ?? "").ToLowerInvariant();
+            string text = groupText + " " + nameText;
+            Match episode = EpisodePattern.Match(name ?? "");
+            if (episode.Success || HasAny(nameText, "episódio", "episode", "temporada", "season"))
+                return "Episode";
+
+            string path = "";
+            string extension = "";
+            try
+            {
+                Uri media = new Uri(uri);
+                path = media.AbsolutePath.ToLowerInvariant();
+                extension = Path.GetExtension(path).ToLowerInvariant();
+            }
+            catch { }
+
+            // Alguns provedores usam URLs sem extensão e nomes de grupos genéricos.
+            // Os segmentos da rota são uma pista mais confiável nesses casos.
+            if (path.Contains("/movie/") || path.Contains("/movies/")) return "Movie";
+            if (path.Contains("/series/")) return "Episode";
+            if (path.Contains("/live/")) return "Live";
+
+            if (HasAny(groupText, "série", "series", "serie", "seriado", "tv show", "tv shows"))
                 return "Episode";
             if (HasAny(text, "filme", "filmes", "movie", "movies", "vod", "cinema", "longa-metragem")) return "Movie";
             if (HasAny(text, "ao vivo", "live", "canais", "channel", "tv", "esporte", "news")) return "Live";
-            string extension = "";
-            try { extension = Path.GetExtension(new Uri(uri).AbsolutePath).ToLowerInvariant(); } catch { }
             if (extension == ".m3u8" || extension == ".ts" || extension == ".m2ts") return "Live";
             if (extension == ".mp4" || extension == ".mkv" || extension == ".avi" || extension == ".mov" || extension == ".webm" || extension == ".m4v") return "Movie";
             return "Unknown";
@@ -1636,6 +1655,15 @@ namespace XenaTV.Windows
                     "#EXTM3U\n#EXTINF:-1 group-title=\"Canais\",Canal Remoto\n../streams/live.m3u8?token=fixture-token", remoteM3u);
                 Check(remoteItems.Count == 1 && remoteItems[0].Url == "https://example.test/streams/live.m3u8?token=fixture-token",
                     "M3U remoto resolve entrada relativa no host da playlist", ref failures);
+                List<CatalogItem> routedItems = CatalogImport.ParseM3u(
+                    "#EXTM3U\\n" +
+                    "#EXTINF:-1 group-title=\\"Conteúdo\\",Filme sem extensão\\nhttps://example.test/movie/u/p/101\\n" +
+                    "#EXTINF:-1 group-title=\\"Drama\\",Nome da série S01E02\\nhttps://example.test/series/u/p/202\\n" +
+                    "#EXTINF:-1 group-title=\\"Canais\\",Canal sem extensão\\nhttps://example.test/live/u/p/303",
+                    remoteM3u);
+                Check(routedItems.Count == 3 && routedItems[0].Type == "Movie" &&
+                    routedItems[1].Type == "Episode" && routedItems[2].Type == "Live",
+                    "M3U identifica VOD, séries e canais por rota mesmo sem extensão", ref failures);
                 Check(ThrowsInvalidData(() => CatalogImport.ParseM3u(
                     "#EXTM3U\n#EXTINF:-1 group-title=\"Canais\",Entrada Local\nfile:///C:/Windows/win.ini", remoteM3u)),
                     "M3U remoto rejeita esquema file://", ref failures);
