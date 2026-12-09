@@ -27,7 +27,8 @@ O comando usa somente o compilador C# do .NET Framework presente no Windows. Ant
 - Restaura o catálogo local depois que a janela aparece, em segundo plano; se a leitura falhar, bloqueia gravações para preservar o armazenamento existente.
 - Formulário Xtream Codes consulta player_api.php e importa categorias, canais, VOD e catálogo de séries.
 - Carrega episódios sob demanda ao abrir uma série Xtream.
-- Áreas separadas de TV ao vivo, Filmes, Séries e Todos os itens.
+- Agrupa episódios M3U com padrão de temporada/episódio em pastas de série; ao abrir uma pasta M3U, mostra apenas seus episódios locais, sem fazer chamada Xtream.
+- Áreas separadas de TV ao vivo, Filmes, Séries e Todos os itens; a área Séries prioriza pastas e mantém episódios sem agrupamento visíveis para não ocultar conteúdo.
 - Busca com debounce executada em background, cancelamento de filtros obsoletos e categorias recalculadas apenas ao trocar seção ou importar fonte.
 - Importação M3U/Xtream em segundo plano com contagem de itens processados e botão Cancelar; requisições HTTP são abortadas quando possível. Cancelamento e falhas antes da gravação preservam o catálogo anterior.
 - Clique com o botão direito em um cartão para reclassificar manualmente como TV ao vivo, filme ou episódio/série; a classificação é persistida sem alterar URL, fonte ou cabeçalhos.
@@ -45,7 +46,7 @@ Para executar os testes sem abrir janela:
 
     .\XenaTV.Windows.exe --self-test
 
-O teste cobre parsing de M3U, fixtures JSON Xtream, identidade básica e round-trip DPAPI usando apenas valores fictícios. Ele não acessa uma fonte ou servidor.
+O teste cobre parsing e agrupamento M3U (incluindo múltiplos episódios e títulos), fixtures JSON Xtream, identidade básica e round-trip DPAPI usando apenas valores fictícios. Ele não acessa uma fonte ou servidor.
 
 ## Limitações desta versão
 
@@ -62,7 +63,7 @@ O teste cobre parsing de M3U, fixtures JSON Xtream, identidade básica e round-t
 ## Validação executada nesta entrega
 
 - Compilação x64 concluída com o compilador C# do .NET Framework existente; não houve instalação de SDK ou pacote.
-- O conjunto de verificações sintéticas cobre parsing M3U/Xtream, validação de URLs, identidade de fontes, redação de credenciais, cabeçalhos, categorias/filtros, isolamento de episódios, DPAPI em blocos (incluindo fronteira de 5.000 itens e compatibilidade legada), reclassificação, progresso e cancelamento.
+- O conjunto de verificações sintéticas cobre parsing e agrupamento M3U/Xtream, validação de URLs, identidade de fontes, redação de credenciais, cabeçalhos, categorias/filtros, isolamento de episódios, DPAPI em blocos (incluindo fronteira de 5.000 itens e compatibilidade legada), reclassificação, progresso e cancelamento.
 - **Validação da revisão atual:** os commits recentes ainda não foram compilados nem executados nesta sessão, pois ela não dispõe do compilador/runtime Windows. Portanto, o resultado `SELFTEST: PASS` documentado para a compilação anterior não certifica esta revisão; execute `build.ps1` e `XenaTV.Windows.exe --self-test` no Windows antes de distribuir.
 - O smoke test do instalador executou sem interface, extraiu o pacote em pasta temporária e confirmou executável e atalho do Menu Iniciar. O instalador também concluiu o teste `--self-test-install` com código 0.
 - A comparação da configuração de cabeçalhos verificou User-Agent e Referer nos objetos de requisição; não foi feita requisição de rede.
