@@ -259,7 +259,7 @@ namespace XenaTV.Windows
                 string line = raw.Trim();
                 if (line.StartsWith("#EXTINF", StringComparison.OrdinalIgnoreCase))
                 {
-                    int comma = line.IndexOf(',');
+                    int comma = FindExtinfSeparator(line);
                     string metadata = comma >= 0 ? line.Substring(0, comma) : line;
                     name = comma >= 0 ? line.Substring(comma + 1).Trim() : "Item sem título";
                     IDictionary<string, string> attrs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -300,6 +300,18 @@ namespace XenaTV.Windows
                 }
             }
             return items;
+        }
+
+        private static int FindExtinfSeparator(string line)
+        {
+            bool insideQuotes = false;
+            for (int i = 0; i < (line ?? "").Length; i++)
+            {
+                char current = line[i];
+                if (current == '"') insideQuotes = !insideQuotes;
+                else if (current == ',' && !insideQuotes) return i;
+            }
+            return -1;
         }
 
         private static string InferM3uType(string group, string name, string uri)
@@ -1704,6 +1716,12 @@ namespace XenaTV.Windows
                 Check(items.Any(i => i.Type == "Movie"), "classificação de filme", ref failures);
                 Check(items.Any(i => i.Type == "Episode"), "classificação de episódio", ref failures);
                 Check(items.Select(i => i.Id).Distinct().Count() == items.Count, "identidade sem colisão nesta fixture", ref failures);
+                List<CatalogItem> quotedCommaItems = CatalogImport.ParseM3u(
+                    "#EXTM3U\n#EXTINF:-1 tvg-name=\"Título, Original\" group-title=\"Filmes, Drama\",Nome exibido\nhttps://example.test/movie/quoted/1.mp4",
+                    new Source { Id = "quoted-comma", Kind = "M3U_URL", Address = "https://example.test/list.m3u" });
+                Check(quotedCommaItems.Count == 1 && quotedCommaItems[0].Name == "Nome exibido" &&
+                    quotedCommaItems[0].Category == "Filmes, Drama",
+                    "M3U encontra separador EXTINF fora de atributos entre aspas", ref failures);
                 Check(items.All(i => i.Url.Contains("xenatv-poc.wav")), "resolução de caminho local relativo", ref failures);
                 Source remoteM3u = new Source { Id = "remote-fixture", Kind = "M3U_URL", Address = "https://example.test/playlists/library.m3u?token=fixture-token" };
                 List<CatalogItem> remoteItems = CatalogImport.ParseM3u(
