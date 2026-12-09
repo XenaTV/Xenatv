@@ -2325,9 +2325,10 @@ namespace XenaTV.Windows
                     "#EXTINF:-1 group-title=\"Drama\",Nome da série S01E02\nhttps://example.test/series/u/p/202\n" +
                     "#EXTINF:-1 group-title=\"Canais\",Canal sem extensão\nhttps://example.test/live/u/p/303",
                     remoteM3u);
-                Check(routedItems.Count == 3 && routedItems[0].Type == "Movie" &&
-                    routedItems[1].Type == "Episode" && routedItems[2].Type == "Live",
-                    "M3U identifica VOD, séries e canais por rota mesmo sem extensão", ref failures);
+                Check(routedItems.Count == 4 && routedItems[0].Type == "Movie" &&
+                    routedItems[1].Type == "Episode" && routedItems[2].Type == "Live" &&
+                    routedItems.Any(i => i.Type == "Series" && i.Name == "Nome da série"),
+                    "M3U identifica VOD, séries e canais por rota e cria a pasta de série", ref failures);
                 List<CatalogItem> cultureItems = CatalogImport.ParseM3u(
                     "#EXTM3U\n" +
                     "#EXTINF:-1 group-title=\\"Animes\\",Anime sem padrão S/E\nhttps://example.test/catalog/item/501\n" +
