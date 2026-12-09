@@ -65,32 +65,138 @@ namespace XenaTV.Windows
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XenaTV", "Windows");
         private static readonly string StatePath = Path.Combine(Root, "state.dpapi");
         private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = Int32.MaxValue, RecursionLimit = 100 };
+        private static readonly object Gate = new object();
+        private static readonly byte[] ChunkedMagic = Encoding.ASCII.GetBytes("XENATV02");
+        private const int ChunkSize = 5000;
+        private const int MaxStoredItems = 1000000;
+        private const int MaxProtectedBlockBytes = 128 * 1024 * 1024;
 
         public static AppState Load()
         {
             if (!File.Exists(StatePath)) return new AppState();
-            try
+            lock (Gate)
             {
-                byte[] protectedBytes = File.ReadAllBytes(StatePath);
-                byte[] clear = ProtectedData.Unprotect(protectedBytes, null, DataProtectionScope.CurrentUser);
-                AppState value = Json.Deserialize<AppState>(Encoding.UTF8.GetString(clear));
-                return value ?? new AppState();
-            }
-            catch
-            {
-                throw new InvalidDataException("O armazenamento local não pôde ser aberto pela conta atual. O arquivo foi preservado.");
+                try { return LoadFromPath(StatePath); }
+                catch
+                {
+                    throw new InvalidDataException("O armazenamento local não pôde ser aberto pela conta atual. O arquivo foi preservado.");
+                }
             }
         }
 
         public static void Save(AppState state)
         {
             Directory.CreateDirectory(Root);
-            byte[] clear = Encoding.UTF8.GetBytes(Json.Serialize(state));
+            lock (Gate) SaveToPath(StatePath, state);
+        }
+
+        internal static void SaveToPath(string path, AppState state)
+        {
+            if (state == null) throw new ArgumentNullException("state");
+            string directory = Path.GetDirectoryName(Path.GetFullPath(path));
+            Directory.CreateDirectory(directory);
+            string temporary = path + ".new";
+            try
+            {
+                List<Source> sources = state.Sources ?? new List<Source>();
+                List<CatalogItem> items = state.Items ?? new List<CatalogItem>();
+                if (items.Count > MaxStoredItems) throw new InvalidDataException("O catálogo excede o limite local de 1.000.000 de itens.");
+                using (FileStream stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+                using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
+                {
+                    writer.Write(ChunkedMagic);
+                    writer.Write(2);
+                    WriteProtectedJson(writer, Json.Serialize(sources));
+                    writer.Write(items.Count);
+                    int chunks = (items.Count + ChunkSize - 1) / ChunkSize;
+                    writer.Write(chunks);
+                    for (int offset = 0; offset < items.Count; offset += ChunkSize)
+                    {
+                        int count = Math.Min(ChunkSize, items.Count - offset);
+                        List<CatalogItem> chunk = items.GetRange(offset, count);
+                        writer.Write(count);
+                        WriteProtectedJson(writer, Json.Serialize(chunk));
+                    }
+                    writer.Flush();
+                    stream.Flush(true);
+                }
+                if (File.Exists(path)) File.Replace(temporary, path, null);
+                else File.Move(temporary, path);
+            }
+            catch
+            {
+                try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
+                throw;
+            }
+        }
+
+        internal static AppState LoadFromPath(string path)
+        {
+            using (FileStream stream = File.OpenRead(path))
+            {
+                byte[] header = new byte[ChunkedMagic.Length];
+                int read = stream.Read(header, 0, header.Length);
+                if (read == header.Length && header.SequenceEqual(ChunkedMagic))
+                    return LoadChunked(stream);
+            }
+
+            // Backward compatibility: previous releases stored one DPAPI-protected JSON object.
+            byte[] protectedBytes = File.ReadAllBytes(path);
+            byte[] clear = ProtectedData.Unprotect(protectedBytes, null, DataProtectionScope.CurrentUser);
+            AppState legacy = Json.Deserialize<AppState>(Encoding.UTF8.GetString(clear));
+            return legacy ?? new AppState();
+        }
+
+        private static AppState LoadChunked(Stream stream)
+        {
+            using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8, true))
+            {
+                int version = reader.ReadInt32();
+                if (version != 2) throw new InvalidDataException("Versão do armazenamento local não suportada.");
+                List<Source> sources = Json.Deserialize<List<Source>>(ReadProtectedJson(reader)) ?? new List<Source>();
+                int totalItems = reader.ReadInt32();
+                int chunkCount = reader.ReadInt32();
+                if (totalItems < 0 || totalItems > MaxStoredItems ||
+                    chunkCount != (totalItems + ChunkSize - 1) / ChunkSize)
+                    throw new InvalidDataException("Índice do catálogo local inválido.");
+
+                List<CatalogItem> items = new List<CatalogItem>(totalItems);
+                for (int chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++)
+                {
+                    int expectedCount = Math.Min(ChunkSize, totalItems - items.Count);
+                    int count = reader.ReadInt32();
+                    if (count != expectedCount || count <= 0)
+                        throw new InvalidDataException("Bloco do catálogo local inválido.");
+                    List<CatalogItem> chunk = Json.Deserialize<List<CatalogItem>>(ReadProtectedJson(reader));
+                    if (chunk == null || chunk.Count != count)
+                        throw new InvalidDataException("Contagem de itens do bloco local inválida.");
+                    items.AddRange(chunk);
+                }
+                if (reader.BaseStream.Position != reader.BaseStream.Length)
+                    throw new InvalidDataException("O armazenamento local contém dados extras.");
+                return new AppState { Sources = sources, Items = items };
+            }
+        }
+
+        private static void WriteProtectedJson(BinaryWriter writer, string json)
+        {
+            byte[] clear = Encoding.UTF8.GetBytes(json ?? "");
             byte[] protectedBytes = ProtectedData.Protect(clear, null, DataProtectionScope.CurrentUser);
-            string temporary = StatePath + ".new";
-            File.WriteAllBytes(temporary, protectedBytes);
-            if (File.Exists(StatePath)) File.Replace(temporary, StatePath, null);
-            else File.Move(temporary, StatePath);
+            if (protectedBytes.Length > MaxProtectedBlockBytes)
+                throw new InvalidDataException("Um bloco do armazenamento local excedeu o limite seguro.");
+            writer.Write(protectedBytes.Length);
+            writer.Write(protectedBytes);
+        }
+
+        private static string ReadProtectedJson(BinaryReader reader)
+        {
+            int length = reader.ReadInt32();
+            if (length <= 0 || length > MaxProtectedBlockBytes)
+                throw new InvalidDataException("Tamanho de bloco do armazenamento local inválido.");
+            byte[] protectedBytes = reader.ReadBytes(length);
+            if (protectedBytes.Length != length) throw new EndOfStreamException();
+            byte[] clear = ProtectedData.Unprotect(protectedBytes, null, DataProtectionScope.CurrentUser);
+            return Encoding.UTF8.GetString(clear);
         }
     }
 
@@ -2050,6 +2156,7 @@ namespace XenaTV.Windows
                 AppState testState = new AppState(); testState.Sources.Add(new Source { Id = "fake", Name = "Fonte fictícia", Secret = "senha-falsa" }); testState.Items.AddRange(items);
                 string temp = Path.Combine(Path.GetTempPath(), "xenatv-selftest-" + Guid.NewGuid().ToString("N") + ".dpapi");
                 SaveRoundTrip(temp, testState, ref failures);
+                AppStoreChunkTests(ref failures);
                 Console.WriteLine(failures == 0 ? "SELFTEST: PASS" : "SELFTEST: FAIL (" + failures + ")");
                 return failures == 0 ? 0 : 1;
             }
@@ -2073,6 +2180,43 @@ namespace XenaTV.Windows
                 Check(!Encoding.UTF8.GetString(File.ReadAllBytes(path)).Contains("senha-falsa"), "segredo fictício não legível no arquivo DPAPI", ref failures);
             }
             finally { if (File.Exists(path)) File.Delete(path); }
+        }
+
+        private static void AppStoreChunkTests(ref int failures)
+        {
+            string path = Path.Combine(Path.GetTempPath(), "xenatv-chunked-" + Guid.NewGuid().ToString("N") + ".dpapi");
+            try
+            {
+                AppState original = new AppState {
+                    Sources = new List<Source> { new Source { Id = "chunk-source", Name = "Fixture", Secret = "chunk-secret" } },
+                    Items = new List<CatalogItem> {
+                        new CatalogItem { Id = "chunk-1", SourceId = "chunk-source", Name = "Item 1", Type = "Movie", Url = "https://example.test/1?token=chunk-secret" },
+                        new CatalogItem { Id = "chunk-2", SourceId = "chunk-source", Name = "Item 2", Type = "Episode", Url = "https://example.test/2" }
+                    }
+                };
+                AppStore.SaveToPath(path, original);
+                AppState restored = AppStore.LoadFromPath(path);
+                Check(restored.Sources.Count == 1 && restored.Sources[0].Secret == "chunk-secret" &&
+                    restored.Items.Count == 2 && restored.Items[0].Id == "chunk-1" && restored.Items[1].Type == "Episode",
+                    "armazenamento DPAPI em blocos preserva fontes e itens", ref failures);
+                Check(!Encoding.UTF8.GetString(File.ReadAllBytes(path)).Contains("chunk-secret"),
+                    "armazenamento em blocos não expõe segredos em texto", ref failures);
+
+                byte[] legacyClear = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(original));
+                File.WriteAllBytes(path, ProtectedData.Protect(legacyClear, null, DataProtectionScope.CurrentUser));
+                AppState legacy = AppStore.LoadFromPath(path);
+                Check(legacy.Sources.Count == 1 && legacy.Items.Count == 2 && legacy.Items[0].Id == "chunk-1",
+                    "armazenamento DPAPI legado continua compatível", ref failures);
+            }
+            catch (Exception ex)
+            {
+                Check(false, "armazenamento em blocos: " + ex.GetType().Name, ref failures);
+            }
+            finally
+            {
+                try { if (File.Exists(path)) File.Delete(path); } catch { }
+                try { if (File.Exists(path + ".new")) File.Delete(path + ".new"); } catch { }
+            }
         }
 
         private static void SourceIdentityTests(ref int failures)
