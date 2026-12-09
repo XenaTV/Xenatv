@@ -29,6 +29,29 @@ Copy-Item -LiteralPath (Join-Path $appRoot 'XenaTV.Windows.exe.config') -Destina
 Copy-Item -LiteralPath (Join-Path $appRoot 'Start-XenaTV.cmd') -Destination $dist -Force
 Copy-Item -LiteralPath (Join-Path $appRoot 'README.md') -Destination $dist -Force
 Copy-Item -LiteralPath (Join-Path $appRoot 'fixtures') -Destination $dist -Recurse -Force
+$distAssets = Join-Path $dist 'assets'
+New-Item -ItemType Directory -Path $distAssets -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $appRoot 'assets\xenatv-cosmic-banner.jpg') -Destination $distAssets -Force
+Copy-Item -LiteralPath (Join-Path $appRoot 'assets\xenatv-mark.png') -Destination $distAssets -Force
+
+$portableName = 'XenaTV-Windows-0.1-portable.zip'
+$releaseDir = Join-Path $appRoot '..\releases'
+New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
+$portable = Join-Path $appRoot $portableName
+Compress-Archive -Path (Join-Path $dist '*') -DestinationPath $portable -CompressionLevel Optimal -Force
+Copy-Item -LiteralPath $portable -Destination (Join-Path $releaseDir $portableName) -Force
+
+$setupSource = Join-Path $appRoot 'installer\Setup.cs'
+$setupExe = Join-Path $releaseDir 'XenaTV-Windows-0.1-Setup.exe'
+$setupReferences = @(
+    "/reference:$framework\System.Windows.Forms.dll",
+    "/reference:$framework\System.Core.dll",
+    "/reference:$framework\System.IO.Compression.dll"
+)
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ "/out:$setupExe" "/win32manifest:$(Join-Path $appRoot 'app.manifest')" "/resource:$portable,XenaTVPortable.zip" $setupReferences $setupSource
+if ($LASTEXITCODE -ne 0) { throw "Compilação do instalador falhou com código $LASTEXITCODE." }
 
 Write-Output "Aplicativo compilado: $exe"
+Write-Output "Pacote portátil: $(Join-Path $releaseDir $portableName)"
+Write-Output "Instalador por usuário: $setupExe"
 Write-Output 'O player requer VLC 64-bit instalado no Windows; nenhum runtime foi empacotado.'

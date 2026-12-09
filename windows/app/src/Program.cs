@@ -10,9 +10,11 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Timer = System.Windows.Forms.Timer;
 
 namespace XenaTV.Windows
 {
@@ -92,6 +94,131 @@ namespace XenaTV.Windows
         }
     }
 
+    internal static class SourceIdentity
+    {
+        public static bool Same(Source left, Source right)
+        {
+            if (left == null || right == null || !String.Equals(left.Kind, right.Kind, StringComparison.Ordinal)) return false;
+            if (left.Kind == "XTREAM")
+                return String.Equals(XtreamAddress(left.Address), XtreamAddress(right.Address), StringComparison.Ordinal) &&
+                    String.Equals(left.UserName ?? "", right.UserName ?? "", StringComparison.Ordinal);
+            if (left.Kind == "M3U_FILE")
+            {
+                try { return String.Equals(Path.GetFullPath(left.Address), Path.GetFullPath(right.Address), StringComparison.OrdinalIgnoreCase); }
+                catch { return String.Equals(left.Address ?? "", right.Address ?? "", StringComparison.OrdinalIgnoreCase); }
+            }
+            // URL paths and query strings may contain case-sensitive access tokens.
+            return String.Equals((left.Address ?? "").Trim(), (right.Address ?? "").Trim(), StringComparison.Ordinal);
+        }
+
+        private static string XtreamAddress(string address)
+        {
+            Uri uri;
+            if (!Uri.TryCreate(address, UriKind.Absolute, out uri)) return (address ?? "").Trim();
+            string path = uri.AbsolutePath;
+            if (path.EndsWith("/player_api.php", StringComparison.OrdinalIgnoreCase)) path = path.Substring(0, path.Length - "player_api.php".Length);
+            else if (path.EndsWith("/get.php", StringComparison.OrdinalIgnoreCase)) path = path.Substring(0, path.Length - "get.php".Length);
+            path = path.TrimEnd('/');
+            return uri.Scheme.ToLowerInvariant() + "://" + uri.Authority.ToLowerInvariant() + path;
+        }
+    }
+
+    internal static class AppDiagnostics
+    {
+        private static readonly string LogDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XenaTV", "Windows", "logs");
+
+        public static string Write(string stage, Exception exception, Source source = null, CatalogItem item = null, string note = null)
+        {
+            string detail = exception == null ? "" : Sanitize(exception.ToString(), source, item);
+            if (!String.IsNullOrWhiteSpace(note)) detail += (detail.Length == 0 ? "" : Environment.NewLine) + Sanitize(note, source, item);
+            string line = DateTime.UtcNow.ToString("o") + " [" + stage + "]" +
+                (detail.Length == 0 ? "" : Environment.NewLine + detail) + Environment.NewLine;
+            try
+            {
+                Directory.CreateDirectory(LogDirectory);
+                string path = Path.Combine(LogDirectory, "xenatv-" + DateTime.UtcNow.ToString("yyyyMMdd") + ".log");
+                File.AppendAllText(path, line, new UTF8Encoding(false));
+                return path;
+            }
+            catch { return null; }
+        }
+
+        public static string SafeSummary(Exception exception, Source source = null, CatalogItem item = null)
+        {
+            CatalogRequestException request = exception as CatalogRequestException;
+            if (request != null)
+            {
+                if (request.StatusCode.HasValue) return request.Operation + " respondeu HTTP " + (int)request.StatusCode.Value + " (" + request.StatusCode.Value + ").";
+                WebException web = request.InnerException as WebException;
+                if (web != null) return request.Operation + " falhou na conexão (" + web.Status + ").";
+                return request.Operation + " falhou (" + request.GetType().Name + ").";
+            }
+            WebException webException = exception as WebException;
+            if (webException != null)
+            {
+                HttpWebResponse response = webException.Response as HttpWebResponse;
+                if (response != null) return "O servidor respondeu HTTP " + (int)response.StatusCode + " (" + response.StatusCode + ").";
+                return "A conexão falhou (" + webException.Status + ").";
+            }
+            string safe = Sanitize(exception.Message, source, item).Replace('\r', ' ').Replace('\n', ' ').Trim();
+            if (safe.Length > 300) safe = safe.Substring(0, 300) + "…";
+            return safe.Length == 0 ? exception.GetType().Name : safe;
+        }
+
+        internal static string Sanitize(string value, Source source, CatalogItem item)
+        {
+            string result = value ?? "";
+            if (source != null)
+            {
+                result = ReplaceSecret(result, source.Secret);
+                result = ReplaceSecret(result, source.UserName);
+                result = ReplaceSecret(result, source.Address);
+                result = ReplaceSecret(result, source.Referer);
+            }
+            if (item != null)
+            {
+                result = ReplaceSecret(result, item.Url);
+                result = ReplaceSecret(result, item.Referer);
+                result = ReplaceSecret(result, item.UserAgent);
+            }
+            result = Regex.Replace(result, @"(?i)(https?://)[^/@\s:]+:[^/@\s]+@", "$1[REDACTED]@");
+            result = Regex.Replace(result, @"(?i)([?&](?:username|user|password|pass|token|auth|api[_-]?key|key)=)[^&#\s]+", "$1[REDACTED]");
+            result = Regex.Replace(result, @"(?i)(/(?:live|movie|series)/)[^/\s]+/[^/\s]+/", "$1[REDACTED]/[REDACTED]/");
+            return result;
+        }
+
+        private static string ReplaceSecret(string text, string secret)
+        {
+            return String.IsNullOrEmpty(secret) ? text : text.Replace(secret, "[REDACTED]");
+        }
+    }
+
+    internal sealed class CatalogRequestException : Exception
+    {
+        public string Operation { get; private set; }
+        public HttpStatusCode? StatusCode { get; private set; }
+        public CatalogRequestException(string operation, HttpStatusCode? statusCode, Exception inner)
+            : base(operation + " falhou.", inner)
+        {
+            Operation = operation;
+            StatusCode = statusCode;
+        }
+    }
+
+    internal static class CatalogMerge
+    {
+        public static AppState ReplaceEpisodes(AppState state, string sourceId, string parentId, IList<CatalogItem> episodes)
+        {
+            return new AppState {
+                Sources = state.Sources.ToList(),
+                Items = state.Items.Where(item =>
+                    !String.Equals(item.SourceId, sourceId, StringComparison.Ordinal) ||
+                    !String.Equals(item.ParentId, parentId, StringComparison.Ordinal)).Concat(episodes).ToList()
+            };
+        }
+    }
+
     internal static class CatalogImport
     {
         private const int MaxItems = 250000;
@@ -108,6 +235,7 @@ namespace XenaTV.Windows
             }
             if (source.Kind == "M3U_URL")
             {
+                RequireHttpUri(source.Address, "A URL da playlist remota");
                 string text = GetText(source.Address, source);
                 return ParseM3u(text, source);
             }
@@ -119,7 +247,6 @@ namespace XenaTV.Windows
         {
             List<CatalogItem> items = new List<CatalogItem>();
             string name = null, group = "", tvgId = "", logo = "", userAgent = source.UserAgent, referer = source.Referer;
-            string baseDirectory = source.Kind == "M3U_FILE" ? Path.GetDirectoryName(Path.GetFullPath(source.Address)) : null;
             foreach (string raw in text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 string line = raw.Trim();
@@ -150,7 +277,7 @@ namespace XenaTV.Windows
                 }
                 else if (line.Length > 0 && !line.StartsWith("#", StringComparison.Ordinal) && name != null)
                 {
-                    string uri = ResolveMediaAddress(line, baseDirectory);
+                    string uri = ResolveMediaAddress(line, source);
                     string type = InferM3uType(group, name, uri);
                     string id = !String.IsNullOrWhiteSpace(tvgId)
                         ? Hash(source.Id + "|tvg|" + tvgId)
@@ -189,29 +316,67 @@ namespace XenaTV.Windows
             return false;
         }
 
-        private static string ResolveMediaAddress(string value, string baseDirectory)
+        private static string ResolveMediaAddress(string value, Source source)
         {
             Uri uri;
-            if (Uri.TryCreate(value, UriKind.Absolute, out uri)) return uri.IsFile ? uri.LocalPath : uri.ToString();
-            if (baseDirectory != null) return Path.GetFullPath(Path.Combine(baseDirectory, value));
-            return value;
+            if (source.Kind == "M3U_URL")
+            {
+                Uri playlist = RequireHttpUri(source.Address, "A URL da playlist remota");
+                if (Uri.TryCreate(value, UriKind.Absolute, out uri))
+                {
+                    if (IsHttpUri(uri)) return value.Trim();
+                    throw new InvalidDataException("Playlist remota contém uma entrada com esquema não permitido.");
+                }
+                Uri resolved;
+                if (!Uri.TryCreate(playlist, value, out resolved) || !IsHttpUri(resolved))
+                    throw new InvalidDataException("Playlist remota contém uma entrada que não resolve para HTTP ou HTTPS.");
+                return resolved.OriginalString;
+            }
+            if (source.Kind == "M3U_FILE")
+            {
+                string root = Path.GetFullPath(Path.GetDirectoryName(Path.GetFullPath(source.Address)));
+                string localPath;
+                bool relativePath = true;
+                if (Uri.TryCreate(value, UriKind.Absolute, out uri))
+                {
+                    if (!uri.IsFile)
+                    {
+                        if (IsHttpUri(uri)) return value.Trim();
+                        throw new InvalidDataException("Playlist local contém um esquema de mídia não permitido.");
+                    }
+                    relativePath = false;
+                    localPath = uri.LocalPath;
+                }
+                else
+                {
+                    relativePath = !Path.IsPathRooted(value);
+                    localPath = relativePath ? Path.Combine(root, value) : value;
+                }
+                localPath = Path.GetFullPath(localPath);
+                string rootPrefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                if (relativePath && !localPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase) &&
+                    !String.Equals(localPath, root, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Playlist local tenta acessar mídia fora da pasta da playlist.");
+                return localPath;
+            }
+            throw new InvalidDataException("A origem da playlist não permite resolver endereços de mídia.");
         }
 
         private static List<CatalogItem> ImportXtream(Source source)
         {
-            object auth = GetJson(BuildApiUri(source, null));
+            object auth = GetJson(BuildApiUri(source, null), source);
             IDictionary<string, object> root = AsDictionary(auth);
             IDictionary<string, object> userInfo = AsDictionary(Get(root, "user_info"));
             object authFlag = Get(userInfo, "auth");
             if (authFlag != null && Convert.ToString(authFlag) == "0") throw new InvalidOperationException("Autenticação recusada.");
 
-            IDictionary<string, string> liveCategories = CategoryMap(GetJson(BuildApiUri(source, "get_live_categories")));
-            IDictionary<string, string> vodCategories = CategoryMap(GetJson(BuildApiUri(source, "get_vod_categories")));
-            IDictionary<string, string> seriesCategories = CategoryMap(GetJson(BuildApiUri(source, "get_series_categories")));
+            IDictionary<string, string> liveCategories = CategoryMap(GetJson(BuildApiUri(source, "get_live_categories"), source));
+            IDictionary<string, string> vodCategories = CategoryMap(GetJson(BuildApiUri(source, "get_vod_categories"), source));
+            IDictionary<string, string> seriesCategories = CategoryMap(GetJson(BuildApiUri(source, "get_series_categories"), source));
             List<CatalogItem> result = new List<CatalogItem>();
-            AppendXtreamRows(result, source, GetJson(BuildApiUri(source, "get_live_streams")), liveCategories, "Live", "live");
-            AppendXtreamRows(result, source, GetJson(BuildApiUri(source, "get_vod_streams")), vodCategories, "Movie", "movie");
-            AppendXtreamRows(result, source, GetJson(BuildApiUri(source, "get_series")), seriesCategories, "Series", "series");
+            AppendXtreamRows(result, source, GetJson(BuildApiUri(source, "get_live_streams"), source), liveCategories, "Live", "live");
+            AppendXtreamRows(result, source, GetJson(BuildApiUri(source, "get_vod_streams"), source), vodCategories, "Movie", "movie");
+            AppendXtreamRows(result, source, GetJson(BuildApiUri(source, "get_series"), source), seriesCategories, "Series", "series");
             if (result.Count > MaxItems) throw new InvalidDataException("O catálogo excede o limite seguro de 250.000 itens.");
             return result;
         }
@@ -232,7 +397,7 @@ namespace XenaTV.Windows
 
         public static List<CatalogItem> LoadEpisodes(Source source, string seriesId, string seriesName)
         {
-            return ParseEpisodes(GetJson(BuildApiUri(source, "get_series_info", "series_id=" + Uri.EscapeDataString(seriesId))), source, seriesId, seriesName);
+            return ParseEpisodes(GetJson(BuildApiUri(source, "get_series_info", "series_id=" + Uri.EscapeDataString(seriesId)), source), source, seriesId, seriesName);
         }
 
         private static List<CatalogItem> ParseEpisodes(object response, Source source, string seriesId, string seriesName)
@@ -255,12 +420,14 @@ namespace XenaTV.Windows
                     string episodeNumberText = Value(Get(data, "episode_num"), "0");
                     int episodeNumber; Int32.TryParse(episodeNumberText, out episodeNumber);
                     string direct = Value(Get(data, "direct_source"), "");
-                    string url = !String.IsNullOrWhiteSpace(direct) ? direct : BuildStreamUri(source, "series", id, ext).ToString();
+                    string url = !String.IsNullOrWhiteSpace(direct)
+                        ? ValidateHttpAddress(direct, "A URL direta do episódio")
+                        : BuildStreamUri(source, "series", id, ext);
                     result.Add(new CatalogItem {
-                        Id = Hash(source.Id + "|episode|" + id), SourceId = source.Id,
+                        Id = Hash(source.Id + "|episode|" + seriesId + "|" + id), SourceId = source.Id,
                         Name = seriesName + " · T" + seasonNumber.ToString("00") + "E" + episodeNumber.ToString("00") + " · " + episodeName,
                         Type = "Episode", Category = category, Url = url, ProviderId = id, ParentId = seriesId,
-                        Season = seasonNumber, Episode = episodeNumber, UserAgent = source.UserAgent
+                        Season = seasonNumber, Episode = episodeNumber, UserAgent = source.UserAgent, Referer = source.Referer
                     });
                 }
             }
@@ -279,12 +446,12 @@ namespace XenaTV.Windows
                 string category;
                 if (!categories.TryGetValue(categoryId, out category)) category = "Sem categoria";
                 string ext = Value(Get(data, "container_extension"), type == "Live" ? "ts" : "mp4");
-                string url = type == "Series" ? "" : BuildStreamUri(source, path, providerId, ext).ToString();
+                string url = type == "Series" ? "" : BuildStreamUri(source, path, providerId, ext);
                 string logo = Value(Get(data, type == "Series" ? "cover" : "stream_icon"), "");
                 output.Add(new CatalogItem {
                     Id = Hash(source.Id + "|" + type + "|" + providerId), SourceId = source.Id,
                     Name = name, Type = type, Category = category, Url = url, Logo = logo,
-                    ProviderId = providerId, UserAgent = source.UserAgent
+                    ProviderId = providerId, UserAgent = source.UserAgent, Referer = source.Referer
                 });
                 if (output.Count > MaxItems) throw new InvalidDataException("O catálogo excede o limite seguro de 250.000 itens.");
             }
@@ -316,19 +483,20 @@ namespace XenaTV.Windows
             return builder.Uri;
         }
 
-        private static Uri BuildStreamUri(Source source, string kind, string id, string extension)
+        internal static string BuildStreamUri(Source source, string kind, string id, string extension)
         {
             Uri root = ApiRoot(source);
-            string path = root.AbsolutePath.TrimEnd('/') + "/" + kind + "/" +
+            string rootPath = root.GetComponents(UriComponents.Path, UriFormat.UriEscaped).TrimEnd('/');
+            string path = "/" + (rootPath.Length == 0 ? "" : rootPath + "/") + kind + "/" +
                 Uri.EscapeDataString(source.UserName ?? "") + "/" +
                 Uri.EscapeDataString(source.Secret ?? "") + "/" +
                 Uri.EscapeDataString(id) + "." + Uri.EscapeDataString(extension);
-            return new UriBuilder(root) { Path = path, Query = "", Fragment = "" }.Uri;
+            return root.Scheme + "://" + root.Authority + path;
         }
 
         private static Uri ApiRoot(Source source)
         {
-            Uri input = new Uri(source.Address);
+            Uri input = RequireHttpUri(source.Address, "O servidor Xtream");
             string path = input.AbsolutePath;
             if (path.EndsWith("/player_api.php", StringComparison.OrdinalIgnoreCase)) path = path.Substring(0, path.Length - "player_api.php".Length);
             else if (path.EndsWith("/get.php", StringComparison.OrdinalIgnoreCase)) path = path.Substring(0, path.Length - "get.php".Length);
@@ -338,26 +506,52 @@ namespace XenaTV.Windows
 
         private static string GetText(string url, Source source)
         {
-            HttpWebRequest request = CreateRequest(url, source);
-            using (WebResponse response = request.GetResponse())
-            using (Stream stream = response.GetResponseStream())
-            using (MemoryStream buffer = ReadLimited(stream, MaxResponseBytes))
-            using (StreamReader reader = new StreamReader(new MemoryStream(buffer.ToArray()), Encoding.UTF8, true))
-                return reader.ReadToEnd();
+            try
+            {
+                HttpWebRequest request = CreateRequest(url, source);
+                using (WebResponse response = request.GetResponse())
+                using (Stream stream = response.GetResponseStream())
+                using (MemoryStream buffer = ReadLimited(stream, MaxResponseBytes))
+                using (StreamReader reader = new StreamReader(new MemoryStream(buffer.ToArray()), Encoding.UTF8, true))
+                    return reader.ReadToEnd();
+            }
+            catch (WebException ex)
+            {
+                HttpWebResponse response = ex.Response as HttpWebResponse;
+                throw new CatalogRequestException("Playlist M3U", response == null ? (HttpStatusCode?)null : response.StatusCode, ex);
+            }
         }
 
-        private static object GetJson(Uri url)
+        private static object GetJson(Uri url, Source source)
         {
-            HttpWebRequest request = CreateRequest(url.ToString(), null);
-            using (WebResponse response = request.GetResponse())
-            using (Stream stream = response.GetResponseStream())
-            using (MemoryStream buffer = ReadLimited(stream, MaxResponseBytes))
-                return Json().DeserializeObject(Encoding.UTF8.GetString(buffer.ToArray()));
+            string operation = "Xtream player_api.php";
+            Match action = Regex.Match(url.Query ?? "", @"(?:\?|&)action=([^&]*)", RegexOptions.IgnoreCase);
+            if (action.Success)
+            {
+                string actionName;
+                try { actionName = Uri.UnescapeDataString(action.Groups[1].Value); }
+                catch { actionName = "ação"; }
+                operation += " · " + actionName;
+            }
+            try
+            {
+                HttpWebRequest request = CreateRequest(url.ToString(), source);
+                using (WebResponse response = request.GetResponse())
+                using (Stream stream = response.GetResponseStream())
+                using (MemoryStream buffer = ReadLimited(stream, MaxResponseBytes))
+                    return Json().DeserializeObject(Encoding.UTF8.GetString(buffer.ToArray()));
+            }
+            catch (WebException ex)
+            {
+                HttpWebResponse response = ex.Response as HttpWebResponse;
+                throw new CatalogRequestException(operation, response == null ? (HttpStatusCode?)null : response.StatusCode, ex);
+            }
         }
 
-        private static HttpWebRequest CreateRequest(string url, Source source)
+        internal static HttpWebRequest CreateRequest(string url, Source source)
         {
-            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
+            Uri requestUri = RequireHttpUri(url, "O endereço da requisição");
+            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(requestUri);
             request.Method = "GET";
             request.Timeout = 20000;
             request.ReadWriteTimeout = 20000;
@@ -365,6 +559,26 @@ namespace XenaTV.Windows
                 ? source.UserAgent : "XenaTV-Windows/0.1";
             if (source != null && !String.IsNullOrWhiteSpace(source.Referer)) request.Referer = source.Referer;
             return request;
+        }
+
+        private static Uri RequireHttpUri(string value, string label)
+        {
+            Uri uri;
+            if (!Uri.TryCreate(value, UriKind.Absolute, out uri) || !IsHttpUri(uri))
+                throw new InvalidDataException(label + " precisa usar HTTP ou HTTPS.");
+            if (!String.IsNullOrEmpty(uri.UserInfo)) throw new InvalidDataException(label + " não deve incluir usuário ou senha embutidos na URL.");
+            return uri;
+        }
+
+        private static string ValidateHttpAddress(string value, string label)
+        {
+            RequireHttpUri(value, label);
+            return value.Trim();
+        }
+
+        private static bool IsHttpUri(Uri uri)
+        {
+            return uri != null && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
         }
 
         private static MemoryStream ReadLimited(Stream input, int maxBytes)
@@ -415,6 +629,60 @@ namespace XenaTV.Windows
         {
             using (SHA256 sha = SHA256.Create())
                 return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text))).Replace("-", "").ToLowerInvariant();
+        }
+    }
+
+    internal sealed class CatalogRefreshResult
+    {
+        public List<CatalogItem> Items { get; set; }
+        public List<string> Categories { get; set; }
+    }
+
+    internal static class CatalogView
+    {
+        public static List<CatalogItem> Filter(IList<CatalogItem> items, string section, string category, string query, CancellationToken cancellationToken, string focusedSeriesSourceId = null, string focusedSeriesId = null)
+        {
+            List<CatalogItem> result = new List<CatalogItem>();
+            string normalizedCategory = category ?? "";
+            string normalizedQuery = (query ?? "").Trim();
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (CatalogItem item in items)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (item == null) continue;
+                string type = item.Type ?? "";
+                string itemCategory = item.Category ?? "";
+                string name = item.Name ?? "";
+                bool inSection = section == "All" || type == section || (section == "Series" && type == "Episode");
+                if (!String.IsNullOrEmpty(focusedSeriesId))
+                    inSection = type == "Episode" && String.Equals(item.SourceId, focusedSeriesSourceId, StringComparison.Ordinal) &&
+                        String.Equals(item.ParentId, focusedSeriesId, StringComparison.Ordinal);
+                if (!inSection) continue;
+                if (normalizedCategory.Length > 0 && !String.Equals(itemCategory, normalizedCategory, StringComparison.OrdinalIgnoreCase)) continue;
+                if (normalizedQuery.Length > 0 &&
+                    name.IndexOf(normalizedQuery, StringComparison.OrdinalIgnoreCase) < 0 &&
+                    itemCategory.IndexOf(normalizedQuery, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                result.Add(item);
+            }
+            return result;
+        }
+
+        public static List<string> Categories(IList<CatalogItem> items, string section, CancellationToken cancellationToken, string focusedSeriesSourceId = null, string focusedSeriesId = null)
+        {
+            HashSet<string> unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (CatalogItem item in items)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (item == null) continue;
+                string type = item.Type ?? "";
+                string category = item.Category ?? "";
+                bool inSection = section == "All" || type == section || (section == "Series" && type == "Episode");
+                if (!String.IsNullOrEmpty(focusedSeriesId))
+                    inSection = type == "Episode" && String.Equals(item.SourceId, focusedSeriesSourceId, StringComparison.Ordinal) &&
+                        String.Equals(item.ParentId, focusedSeriesId, StringComparison.Ordinal);
+                if (inSection && !String.IsNullOrWhiteSpace(category)) unique.Add(category);
+            }
+            return unique.OrderBy(category => category, StringComparer.OrdinalIgnoreCase).ToList();
         }
     }
 
@@ -541,20 +809,267 @@ namespace XenaTV.Windows
         }
     }
 
+    internal sealed class CatalogCardGrid : ScrollableControl
+    {
+        private const int CardWidth = 205;
+        private const int CardHeight = 270;
+        private const int Gap = 18;
+        private IList<CatalogItem> _items = new List<CatalogItem>();
+        private int _selectedIndex = -1;
+        private int _hoverIndex = -1;
+        public event Action<CatalogItem> ItemActivated;
+
+        public IList<CatalogItem> Items
+        {
+            get { return _items; }
+            set { _items = value ?? new List<CatalogItem>(); _selectedIndex = _items.Count == 0 ? -1 : Math.Min(_selectedIndex, _items.Count - 1); UpdateScrollExtent(); Invalidate(); }
+        }
+
+        public CatalogCardGrid()
+        {
+            AutoScroll = true;
+            BackColor = Color.FromArgb(12, 10, 18);
+            Padding = new Padding(14, 14, 14, 18);
+            TabStop = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        }
+
+        private int ColumnCount
+        {
+            get { return Math.Max(1, (Math.Max(1, ClientSize.Width - Padding.Horizontal) + Gap) / (CardWidth + Gap)); }
+        }
+
+        private int RowCount { get { return (_items.Count + ColumnCount - 1) / ColumnCount; } }
+        private int StepX { get { return CardWidth + Gap; } }
+        private int StepY { get { return CardHeight + Gap; } }
+
+        private void UpdateScrollExtent()
+        {
+            AutoScrollMinSize = new Size(0, Padding.Top + RowCount * StepY + Padding.Bottom);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            UpdateScrollExtent();
+            Invalidate();
+        }
+
+        protected override void OnScroll(ScrollEventArgs se)
+        {
+            base.OnScroll(se);
+            Invalidate();
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            using (SolidBrush brush = new SolidBrush(BackColor)) e.Graphics.FillRectangle(brush, ClientRectangle);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            if (_items.Count == 0)
+            {
+                Rectangle empty = new Rectangle(Padding.Left + 20, Padding.Top + 24, Math.Max(120, ClientSize.Width - Padding.Horizontal - 40), 112);
+                using (Font title = new Font("Segoe UI Semibold", 15F, FontStyle.Bold))
+                    TextRenderer.DrawText(e.Graphics, "Seu catálogo aparece aqui", title, empty, Color.FromArgb(230, 222, 241), TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPrefix);
+                empty.Y += 34;
+                using (Font message = new Font("Segoe UI", 10F))
+                    TextRenderer.DrawText(e.Graphics, "Adicione uma playlist M3U ou uma fonte Xtream para carregar canais, filmes e séries.", message, empty, Color.FromArgb(151, 142, 168), TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                return;
+            }
+
+            int columns = ColumnCount;
+            int scrollTop = -AutoScrollPosition.Y;
+            int firstRow = Math.Max(0, (scrollTop - Padding.Top) / StepY - 1);
+            int lastRow = Math.Min(RowCount - 1, (scrollTop + ClientSize.Height - Padding.Top) / StepY + 1);
+            GraphicsState state = e.Graphics.Save();
+            e.Graphics.TranslateTransform(AutoScrollPosition.X, AutoScrollPosition.Y);
+            for (int row = firstRow; row <= lastRow; row++)
+            {
+                for (int column = 0; column < columns; column++)
+                {
+                    int index = row * columns + column;
+                    if (index >= _items.Count) break;
+                    Rectangle card = new Rectangle(Padding.Left + column * StepX, Padding.Top + row * StepY, CardWidth, CardHeight);
+                    DrawCard(e.Graphics, card, _items[index], index == _selectedIndex, index == _hoverIndex);
+                }
+            }
+            e.Graphics.Restore(state);
+        }
+
+        private static void DrawCard(Graphics graphics, Rectangle bounds, CatalogItem item, bool selected, bool hovered)
+        {
+            Rectangle poster = new Rectangle(bounds.X + 1, bounds.Y + 1, bounds.Width - 2, 167);
+            Rectangle information = new Rectangle(bounds.X + 1, bounds.Y + 165, bounds.Width - 2, bounds.Height - 166);
+            Color accent = TypeColor(item.Type);
+            using (GraphicsPath path = Rounded(bounds, 13))
+            using (LinearGradientBrush cardFill = new LinearGradientBrush(bounds, Color.FromArgb(30, 26, 39), Color.FromArgb(18, 16, 25), 90F))
+            using (Pen border = new Pen(selected ? Color.FromArgb(172, 112, 239) : hovered ? Color.FromArgb(93, 80, 116) : Color.FromArgb(50, 44, 61), selected ? 2F : 1F))
+            {
+                graphics.FillPath(cardFill, path);
+                graphics.DrawPath(border, path);
+            }
+            using (GraphicsPath artPath = Rounded(poster, 12))
+            using (LinearGradientBrush art = new LinearGradientBrush(poster, Color.FromArgb(64, accent), Color.FromArgb(13, 16, 27), 135F))
+            using (Pen glow = new Pen(Color.FromArgb(90, accent), 2F))
+            using (SolidBrush text = new SolidBrush(Color.FromArgb(220, 255, 255, 255)))
+            using (SolidBrush orb = new SolidBrush(Color.FromArgb(42, accent)))
+            using (Font monogramFont = new Font("Segoe UI Light", 43F, FontStyle.Regular))
+            {
+                graphics.FillPath(art, artPath);
+                graphics.DrawEllipse(glow, poster.Right - 78, poster.Y + 21, 48, 48);
+                graphics.DrawEllipse(glow, poster.Right - 63, poster.Y + 32, 50, 50);
+                graphics.FillEllipse(orb, poster.X + 15, poster.Y + 28, 72, 72);
+                string monogram = String.IsNullOrWhiteSpace(item.Name) ? "X" : item.Name.Trim().Substring(0, 1).ToUpperInvariant();
+                graphics.DrawString(monogram, monogramFont, text, poster.X + 25, poster.Y + 38);
+            }
+
+            Rectangle badge = new Rectangle(poster.X + 10, poster.Y + 10, 74, 22);
+            using (GraphicsPath badgePath = Rounded(badge, 7))
+            using (SolidBrush badgeFill = new SolidBrush(Color.FromArgb(178, 8, 8, 13)))
+            using (Font badgeFont = new Font("Segoe UI", 7.2F, FontStyle.Bold))
+            {
+                graphics.FillPath(badgeFill, badgePath);
+                TextRenderer.DrawText(graphics, TypeLabel(item.Type), badgeFont, badge, Color.FromArgb(228, 220, 242), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+
+            Rectangle title = new Rectangle(bounds.X + 12, information.Y + 9, bounds.Width - 24, 43);
+            Rectangle category = new Rectangle(bounds.X + 12, information.Bottom - 24, bounds.Width - 24, 16);
+            using (Font titleFont = new Font("Segoe UI Semibold", 9.6F, FontStyle.Bold))
+                TextRenderer.DrawText(graphics, item.Name ?? "Sem título", titleFont, title, Color.FromArgb(239, 234, 247), TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            using (Font categoryFont = new Font("Segoe UI", 8F))
+                TextRenderer.DrawText(graphics, String.IsNullOrWhiteSpace(item.Category) ? "Sem categoria" : item.Category, categoryFont, category, Color.FromArgb(154, 145, 171), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+
+        private static GraphicsPath Rounded(Rectangle bounds, int radius)
+        {
+            GraphicsPath path = new GraphicsPath();
+            int diameter = radius * 2;
+            path.AddArc(bounds.X, bounds.Y, diameter, diameter, 180, 90);
+            path.AddArc(bounds.Right - diameter, bounds.Y, diameter, diameter, 270, 90);
+            path.AddArc(bounds.Right - diameter, bounds.Bottom - diameter, diameter, diameter, 0, 90);
+            path.AddArc(bounds.X, bounds.Bottom - diameter, diameter, diameter, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private static Color TypeColor(string type)
+        {
+            if (type == "Movie") return Color.FromArgb(126, 74, 211);
+            if (type == "Series" || type == "Episode") return Color.FromArgb(52, 174, 138);
+            if (type == "Live") return Color.FromArgb(87, 123, 224);
+            return Color.FromArgb(133, 112, 155);
+        }
+
+        private static string TypeLabel(string type)
+        {
+            if (type == "Movie") return "FILME";
+            if (type == "Series") return "SÉRIE";
+            if (type == "Episode") return "EPISÓDIO";
+            if (type == "Live") return "AO VIVO";
+            return "REVISAR";
+        }
+
+        private int HitTest(Point point)
+        {
+            int x = point.X - AutoScrollPosition.X - Padding.Left;
+            int y = point.Y - AutoScrollPosition.Y - Padding.Top;
+            if (x < 0 || y < 0) return -1;
+            int column = x / StepX;
+            int row = y / StepY;
+            if (column >= ColumnCount || x % StepX >= CardWidth || y % StepY >= CardHeight) return -1;
+            int index = row * ColumnCount + column;
+            return index < _items.Count ? index : -1;
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            Focus();
+            int index = HitTest(e.Location);
+            if (index >= 0) { _selectedIndex = index; Invalidate(); }
+        }
+
+        protected override void OnMouseDoubleClick(MouseEventArgs e)
+        {
+            base.OnMouseDoubleClick(e);
+            if (e.Button == MouseButtons.Left) Activate(HitTest(e.Location));
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int next = HitTest(e.Location);
+            if (next == _hoverIndex) return;
+            _hoverIndex = next;
+            Invalidate();
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            int next = _selectedIndex < 0 ? 0 : _selectedIndex;
+            if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) { Activate(next); e.Handled = true; e.SuppressKeyPress = true; return; }
+            if (e.KeyCode == Keys.Left) next--;
+            else if (e.KeyCode == Keys.Right) next++;
+            else if (e.KeyCode == Keys.Up) next -= ColumnCount;
+            else if (e.KeyCode == Keys.Down) next += ColumnCount;
+            else { base.OnKeyDown(e); return; }
+            if (_items.Count > 0) _selectedIndex = Math.Max(0, Math.Min(_items.Count - 1, next));
+            EnsureSelectedVisible();
+            Invalidate();
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+        }
+
+        private void EnsureSelectedVisible()
+        {
+            if (_selectedIndex < 0) return;
+            int top = Padding.Top + (_selectedIndex / ColumnCount) * StepY;
+            int scrollTop = -AutoScrollPosition.Y;
+            int target = scrollTop;
+            if (top < scrollTop) target = top;
+            else if (top + CardHeight > scrollTop + ClientSize.Height) target = top + CardHeight - ClientSize.Height;
+            if (target != scrollTop) AutoScrollPosition = new Point(0, Math.Max(0, target));
+        }
+
+        private void Activate(int index)
+        {
+            if (index < 0 || index >= _items.Count) return;
+            _selectedIndex = index;
+            Invalidate();
+            Action<CatalogItem> handler = ItemActivated;
+            if (handler != null) handler(_items[index]);
+        }
+    }
+
     internal sealed class MainForm : Form
     {
         private AppState _state;
-        private readonly DataGridView _grid = new DataGridView();
+        private readonly CatalogCardGrid _grid = new CatalogCardGrid();
         private readonly TextBox _search = new TextBox();
         private readonly ComboBox _category = new ComboBox();
         private readonly Label _sectionTitle = new Label();
+        private readonly Label _heroTitle = new Label();
+        private readonly Label _heroSubtitle = new Label();
         private readonly Label _status = new Label();
         private readonly Label _playerStatus = new Label();
         private readonly Panel _video = new Panel();
         private readonly Timer _filterTimer = new Timer();
         private readonly Timer _playerTimer = new Timer();
         private readonly List<Button> _importButtons = new List<Button>();
+        private readonly Dictionary<string, Button> _sectionButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
         private List<CatalogItem> _visible = new List<CatalogItem>();
+        private CancellationTokenSource _catalogFilterCancellation;
+        private int _catalogRefreshVersion;
+        private bool _categoriesNeedRefresh = true;
+        private bool _playerErrorReported;
+        private CatalogItem _playingItem;
+        private string _focusedSeriesSourceId;
+        private string _focusedSeriesId;
         private string _section = "Live";
         private bool _updatingCategories;
 
@@ -615,13 +1130,14 @@ namespace XenaTV.Windows
             sidebar.Controls.Add(sidebarNote);
             body.Controls.Add(sidebar, 0, 0);
 
-            TableLayoutPanel content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(20, 16, 20, 16) };
-            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
-            content.RowStyles.Add(new RowStyle(SizeType.Percent, 51));
-            content.RowStyles.Add(new RowStyle(SizeType.Percent, 49));
+            TableLayoutPanel content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(20, 14, 20, 14) };
+            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 100));
+            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 146));
+            content.RowStyles.Add(new RowStyle(SizeType.Percent, 58));
+            content.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
             body.Controls.Add(content, 1, 0);
 
-            FlowLayoutPanel toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 8, 0, 6) };
+            FlowLayoutPanel toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 5, 0, 4) };
             _sectionTitle.Text = "TV AO VIVO"; _sectionTitle.Width = 160; _sectionTitle.Height = 38; _sectionTitle.TextAlign = ContentAlignment.MiddleLeft;
             _sectionTitle.Font = new Font("Segoe UI Semibold", 16F, FontStyle.Bold); _sectionTitle.ForeColor = Color.FromArgb(235, 229, 245);
             _search.Width = 230; _search.Height = 36; _search.Font = Font; _search.BackColor = Color.FromArgb(22, 19, 31); _search.ForeColor = ForeColor; _search.BorderStyle = BorderStyle.FixedSingle; _search.PlaceholderTextCompat("Pesquisar catálogo...");
@@ -633,22 +1149,32 @@ namespace XenaTV.Windows
             toolbar.Controls.Add(_sectionTitle); toolbar.Controls.Add(_search); toolbar.Controls.Add(_category); toolbar.Controls.Add(addFile); toolbar.Controls.Add(addUrl); toolbar.Controls.Add(addXtream);
             content.Controls.Add(toolbar, 0, 0);
 
-            _grid.Dock = DockStyle.Fill; _grid.BackgroundColor = Color.FromArgb(14, 12, 21); _grid.BorderStyle = BorderStyle.None;
-            _grid.AllowUserToAddRows = false; _grid.AllowUserToDeleteRows = false; _grid.ReadOnly = true; _grid.MultiSelect = false;
-            _grid.RowHeadersVisible = false; _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-            _grid.EnableHeadersVisualStyles = false; _grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(29, 24, 41);
-            _grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.FromArgb(214, 204, 229);
-            _grid.DefaultCellStyle.BackColor = Color.FromArgb(14, 12, 21); _grid.DefaultCellStyle.ForeColor = Color.FromArgb(235, 231, 241);
-            _grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(67, 48, 98); _grid.DefaultCellStyle.SelectionForeColor = Color.White;
-            _grid.GridColor = Color.FromArgb(39, 34, 51); _grid.RowTemplate.Height = 36; _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "CONTEÚDO", FillWeight = 46 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "CATEGORIA", FillWeight = 24 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "TIPO", FillWeight = 14 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "FONTE", FillWeight = 20 });
-            _grid.VirtualMode = true; _grid.CellValueNeeded += GridCellValueNeeded;
-            _grid.CellDoubleClick += async delegate { await PlayOrOpenSeriesAsync(); };
-            _grid.KeyDown += async delegate(object sender, KeyEventArgs e) { if (e.KeyCode == Keys.Enter) { e.Handled = true; await PlayOrOpenSeriesAsync(); } };
-            content.Controls.Add(_grid, 0, 1);
+            Panel hero = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(20, 16, 31), Margin = new Padding(0, 0, 0, 8), Padding = new Padding(18, 14, 18, 14) };
+            hero.Paint += delegate(object sender, PaintEventArgs e) {
+                using (LinearGradientBrush brush = new LinearGradientBrush(hero.ClientRectangle, Color.FromArgb(43, 28, 68), Color.FromArgb(12, 34, 38), 0F))
+                    e.Graphics.FillRectangle(brush, hero.ClientRectangle);
+                using (Pen line = new Pen(Color.FromArgb(75, 146, 112, 188))) e.Graphics.DrawRectangle(line, 0, 0, hero.Width - 1, hero.Height - 1);
+            };
+            Label eyebrow = new Label { Text = "XENATV · SUA CENTRAL DE ENTRETENIMENTO", AutoSize = true, ForeColor = Color.FromArgb(124, 218, 183), Font = new Font("Segoe UI", 8F, FontStyle.Bold), Location = new Point(18, 20) };
+            _heroTitle.AutoSize = false; _heroTitle.Location = new Point(18, 44); _heroTitle.Size = new Size(520, 36); _heroTitle.Font = new Font("Segoe UI Semibold", 18F, FontStyle.Bold); _heroTitle.ForeColor = Color.FromArgb(244, 238, 252); _heroTitle.Text = "Sua próxima história começa aqui";
+            _heroSubtitle.AutoSize = false; _heroSubtitle.Location = new Point(20, 83); _heroSubtitle.Size = new Size(520, 38); _heroSubtitle.Font = new Font("Segoe UI", 9.5F); _heroSubtitle.ForeColor = Color.FromArgb(185, 174, 204); _heroSubtitle.Text = "Importe uma fonte para carregar seu catálogo.";
+            hero.Controls.Add(eyebrow); hero.Controls.Add(_heroTitle); hero.Controls.Add(_heroSubtitle);
+            PictureBox banner = new PictureBox { Dock = DockStyle.Right, Width = 405, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Transparent, TabStop = false };
+            try { banner.Image = Image.FromFile(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", "xenatv-cosmic-banner.jpg")); }
+            catch { banner.Visible = false; }
+            hero.SizeChanged += delegate {
+                if (!banner.Visible) return;
+                banner.Width = Math.Min(405, Math.Max(240, hero.ClientSize.Width * 36 / 100));
+                int textWidth = Math.Max(170, hero.ClientSize.Width - banner.Width - 48);
+                _heroTitle.Width = textWidth;
+                _heroSubtitle.Width = textWidth;
+            };
+            hero.Controls.Add(banner);
+            content.Controls.Add(hero, 0, 1);
+
+            _grid.Dock = DockStyle.Fill;
+            _grid.ItemActivated += async delegate(CatalogItem item) { await PlayOrOpenSeriesAsync(item); };
+            content.Controls.Add(_grid, 0, 2);
 
             TableLayoutPanel player = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Color.FromArgb(5, 5, 8), Margin = new Padding(0, 12, 0, 0) };
             player.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); player.RowStyles.Add(new RowStyle(SizeType.Absolute, 48)); player.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
@@ -662,20 +1188,39 @@ namespace XenaTV.Windows
             player.Controls.Add(controls, 0, 1);
             _status.Dock = DockStyle.Fill; _status.ForeColor = Color.FromArgb(151, 143, 167);
             player.Controls.Add(_status, 0, 2);
-            content.Controls.Add(player, 0, 2);
+            content.Controls.Add(player, 0, 3);
             Load += delegate {
                 try { LibVlcPlayer.Initialize(_video.Handle); _playerStatus.Text = "LibVLC nativo disponível"; }
                 catch { _playerStatus.Text = "Player indisponível: instale VLC 64 bits para habilitar reprodução."; }
-                RefreshCatalogAsync();
+                RefreshCatalogAsync(true);
             };
-            FormClosing += delegate { _filterTimer.Stop(); _playerTimer.Stop(); LibVlcPlayer.Dispose(); };
+            FormClosing += delegate {
+                _filterTimer.Stop(); _playerTimer.Stop();
+                _catalogRefreshVersion++;
+                CancelCatalogFilter();
+                LibVlcPlayer.Dispose();
+            };
         }
 
         private void AddNav(FlowLayoutPanel nav, string caption, string key)
         {
             Button button = StyledButton(caption, key == "Live");
-            button.Width = 188; button.Click += delegate { _section = key; _sectionTitle.Text = caption; RefreshCatalogAsync(); };
+            _sectionButtons[key] = button;
+            button.Width = 188; button.Click += delegate {
+                _focusedSeriesSourceId = null; _focusedSeriesId = null;
+                _section = key; _sectionTitle.Text = caption; UpdateNavigationSelection(); RefreshCatalogAsync(true);
+            };
             nav.Controls.Add(button);
+        }
+
+        private void UpdateNavigationSelection()
+        {
+            foreach (KeyValuePair<string, Button> entry in _sectionButtons)
+            {
+                bool selected = String.Equals(entry.Key, _section, StringComparison.Ordinal);
+                entry.Value.BackColor = selected ? Color.FromArgb(79, 53, 117) : Color.FromArgb(29, 25, 39);
+                entry.Value.FlatAppearance.BorderColor = selected ? Color.FromArgb(132, 92, 184) : Color.FromArgb(57, 49, 70);
+            }
         }
 
         private Button StyledButton(string text, bool primary)
@@ -686,43 +1231,82 @@ namespace XenaTV.Windows
             return button;
         }
 
-        private void GridCellValueNeeded(object sender, DataGridViewCellValueEventArgs e)
-        {
-            if (e.RowIndex < 0 || e.RowIndex >= _visible.Count) return;
-            CatalogItem item = _visible[e.RowIndex];
-            if (e.ColumnIndex == 0) e.Value = item.Name;
-            else if (e.ColumnIndex == 1) e.Value = item.Category;
-            else if (e.ColumnIndex == 2) e.Value = DisplayType(item.Type);
-            else { Source source = _state.Sources.FirstOrDefault(s => s.Id == item.SourceId); e.Value = source == null ? "" : source.Name; }
-        }
-
-        private void RefreshCatalogAsync()
+        private void RefreshCatalogAsync(bool refreshCategories = false)
         {
             if (IsDisposed) return;
+            if (refreshCategories) _categoriesNeedRefresh = true;
+            bool updateCategories = _categoriesNeedRefresh;
+            string section = _section;
             string query = _search.Text.Trim();
             string category = _category.SelectedIndex <= 0 ? "" : Convert.ToString(_category.SelectedItem);
+            string focusedSourceId = _focusedSeriesSourceId;
+            string focusedSeriesId = _focusedSeriesId;
             List<CatalogItem> snapshot = _state.Items.ToList();
-            Task.Run(() => snapshot.Where(item =>
-                (_section == "All" || item.Type == _section || (_section == "Series" && item.Type == "Episode")) &&
-                (category.Length == 0 || item.Category == category) &&
-                (query.Length == 0 || item.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 || item.Category.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
-            ).ToList()).ContinueWith(task => {
-                if (IsDisposed || task.IsFaulted) return;
-                _visible = task.Result;
-                _grid.RowCount = _visible.Count;
-                _grid.Invalidate();
+            CancellationTokenSource previous = _catalogFilterCancellation;
+            if (previous != null) previous.Cancel();
+            CancellationTokenSource current = new CancellationTokenSource();
+            _catalogFilterCancellation = current;
+            int requestVersion = ++_catalogRefreshVersion;
+            Task.Run(() => {
+                CatalogRefreshResult result = new CatalogRefreshResult {
+                    Items = CatalogView.Filter(snapshot, section, category, query, current.Token, focusedSourceId, focusedSeriesId)
+                };
+                if (updateCategories) result.Categories = CatalogView.Categories(snapshot, section, current.Token, focusedSourceId, focusedSeriesId);
+                return result;
+            }, current.Token).ContinueWith(task => {
+                if (Object.ReferenceEquals(_catalogFilterCancellation, current)) _catalogFilterCancellation = null;
+                current.Dispose();
+                if (IsDisposed || requestVersion != _catalogRefreshVersion) return;
+                if (task.IsCanceled) return;
+                if (task.IsFaulted)
+                {
+                    Exception error = task.Exception == null ? null : task.Exception.GetBaseException();
+                    string logPath = AppDiagnostics.Write("catalog-filter", error);
+                    string detail = error == null ? "erro desconhecido" : AppDiagnostics.SafeSummary(error);
+                    _status.Text = "Não foi possível atualizar a lista: " + detail +
+                        (logPath == null ? " · log indisponível" : " · diagnóstico salvo localmente");
+                    return;
+                }
+                _visible = task.Result.Items;
+                _grid.Items = _visible;
+                UpdateHero();
                 _status.Text = _visible.Count == 0
                     ? "Sem conteúdo nesta área. Importe uma fonte M3U ou Xtream para começar."
                     : _visible.Count.ToString("N0") + " itens · busca e filtro aplicados localmente";
-                RefreshCategories(snapshot);
+                if (updateCategories)
+                {
+                    RefreshCategories(task.Result.Categories);
+                    _categoriesNeedRefresh = false;
+                }
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
-        private void RefreshCategories(List<CatalogItem> snapshot)
+        private void UpdateHero()
+        {
+            if (_visible.Count == 0)
+            {
+                _heroTitle.Text = _state.Items.Count == 0 ? "Sua próxima história começa aqui" : "Nenhum resultado nesta área";
+                _heroSubtitle.Text = _state.Items.Count == 0
+                    ? "Importe uma fonte M3U ou Xtream para carregar seu catálogo."
+                    : "Tente outra categoria ou ajuste a busca.";
+                return;
+            }
+            CatalogItem featured = _visible[0];
+            _heroTitle.Text = featured.Name;
+            _heroSubtitle.Text = DisplayType(featured.Type) + " · " + (String.IsNullOrWhiteSpace(featured.Category) ? "Sem categoria" : featured.Category) +
+                " · " + _visible.Count.ToString("N0") + " itens nesta área";
+        }
+
+        private void CancelCatalogFilter()
+        {
+            CancellationTokenSource active = _catalogFilterCancellation;
+            _catalogFilterCancellation = null;
+            if (active != null) active.Cancel();
+        }
+
+        private void RefreshCategories(List<string> categories)
         {
             string previous = _category.SelectedIndex > 0 ? Convert.ToString(_category.SelectedItem) : "";
-            List<string> categories = snapshot.Where(i => _section == "All" || i.Type == _section || (_section == "Series" && i.Type == "Episode"))
-                .Select(i => i.Category).Where(c => !String.IsNullOrWhiteSpace(c)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(c => c).ToList();
             _updatingCategories = true;
             _category.BeginUpdate(); _category.Items.Clear(); _category.Items.Add("Todas as categorias");
             foreach (string item in categories) _category.Items.Add(item);
@@ -757,7 +1341,7 @@ namespace XenaTV.Windows
             using (XtreamDialog dialog = new XtreamDialog())
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                Source source = new Source { Id = Guid.NewGuid().ToString("N"), Kind = "XTREAM", Name = dialog.SourceName, Address = dialog.Address, UserName = dialog.UserName, Secret = dialog.Secret, UserAgent = "XenaTV-Windows/0.1" };
+                Source source = new Source { Id = Guid.NewGuid().ToString("N"), Kind = "XTREAM", Name = dialog.SourceName, Address = dialog.Address, UserName = dialog.UserName, Secret = dialog.Secret, UserAgent = dialog.UserAgent, Referer = dialog.Referer };
                 await ImportSourceAsync(source);
             }
         }
@@ -768,7 +1352,7 @@ namespace XenaTV.Windows
             _status.Text = "Importando em segundo plano… a interface continua disponível.";
             try
             {
-                Source prior = _state.Sources.FirstOrDefault(s => s.Kind == incoming.Kind && String.Equals(s.Address, incoming.Address, StringComparison.OrdinalIgnoreCase));
+                Source prior = _state.Sources.FirstOrDefault(s => SourceIdentity.Same(s, incoming));
                 if (prior != null) incoming.Id = prior.Id;
                 List<CatalogItem> imported = await Task.Run(() => CatalogImport.Import(incoming));
                 if (imported.Count == 0) throw new InvalidDataException("A fonte não retornou itens importáveis.");
@@ -779,14 +1363,17 @@ namespace XenaTV.Windows
                 candidate.Items.AddRange(imported);
                 await Task.Run(() => AppStore.Save(candidate));
                 _state = candidate;
-                RefreshCatalogAsync();
+                RefreshCatalogAsync(true);
                 _status.Text = "Importação concluída: " + imported.Count.ToString("N0") + " itens. Catálogo salvo de forma protegida.";
             }
             catch (Exception ex)
             {
-                string code = ex is WebException ? "resposta de rede/autenticação" : ex is InvalidDataException ? "formato ou limite da fonte" : "leitura/importação";
-                _status.Text = "Importação não concluída (" + code + "). Catálogo anterior preservado.";
-                MessageBox.Show(this, "Não foi possível concluir a importação. A lista anterior foi preservada. Verifique o endereço, formato e acessibilidade da fonte.", "XenaTV · Importação", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                string logPath = AppDiagnostics.Write("import", ex, incoming);
+                string detail = AppDiagnostics.SafeSummary(ex, incoming);
+                _status.Text = "Importação não concluída: " + detail + " Catálogo anterior preservado.";
+                string logNotice = logPath == null ? "\nO log diagnóstico não pôde ser gravado." : "\nDiagnóstico local: " + logPath;
+                MessageBox.Show(this, "A importação falhou: " + detail + "\nO catálogo anterior foi preservado." + logNotice,
+                    "XenaTV · Importação", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally { SetImportControls(true); }
         }
@@ -797,29 +1384,38 @@ namespace XenaTV.Windows
             UseWaitCursor = !enabled;
         }
 
-        private async Task PlayOrOpenSeriesAsync()
+        private async Task PlayOrOpenSeriesAsync(CatalogItem item)
         {
-            if (_grid.CurrentRow == null || _grid.CurrentRow.Index < 0 || _grid.CurrentRow.Index >= _visible.Count) return;
-            CatalogItem item = _visible[_grid.CurrentRow.Index];
+            if (item == null) return;
             if (item.Type == "Series" && String.IsNullOrWhiteSpace(item.Url))
             {
                 Source source = _state.Sources.FirstOrDefault(s => s.Id == item.SourceId);
                 if (source == null) return;
+                _catalogRefreshVersion++;
+                CancelCatalogFilter();
                 _status.Text = "Carregando episódios da série…";
                 try
                 {
                     List<CatalogItem> episodes = await Task.Run(() => CatalogImport.LoadEpisodes(source, item.ProviderId, item.Name));
-                    AppState candidate = new AppState { Sources = _state.Sources.ToList(), Items = _state.Items.Where(i => i.ParentId != item.ProviderId).Concat(episodes).ToList() };
+                    if (episodes.Count == 0) throw new InvalidDataException("O provedor não retornou episódios para esta série.");
+                    AppState candidate = CatalogMerge.ReplaceEpisodes(_state, item.SourceId, item.ProviderId, episodes);
                     await Task.Run(() => AppStore.Save(candidate));
                     _state = candidate;
                     _section = "Series"; _sectionTitle.Text = "SÉRIES · " + item.Name;
-                    _visible = episodes; _grid.RowCount = _visible.Count; _grid.Invalidate();
+                    UpdateNavigationSelection();
+                    _focusedSeriesSourceId = item.SourceId;
+                    _focusedSeriesId = item.ProviderId;
+                    RefreshCatalogAsync(true);
                     _status.Text = episodes.Count.ToString("N0") + " episódios carregados.";
                 }
-                catch
+                catch (Exception ex)
                 {
-                    _status.Text = "Não foi possível carregar episódios; catálogo preservado.";
-                    MessageBox.Show(this, "Não foi possível carregar os episódios desta série.", "XenaTV · Séries", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    string logPath = AppDiagnostics.Write("series-episodes", ex, source, item);
+                    string detail = AppDiagnostics.SafeSummary(ex, source, item);
+                    _status.Text = "Falha ao carregar episódios: " + detail + " Catálogo preservado.";
+                    string logNotice = logPath == null ? "\nO log diagnóstico não pôde ser gravado." : "\nDiagnóstico local: " + logPath;
+                    MessageBox.Show(this, "Não foi possível carregar os episódios: " + detail + "\nO catálogo anterior foi preservado." + logNotice,
+                        "XenaTV · Séries", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
                 return;
             }
@@ -827,12 +1423,18 @@ namespace XenaTV.Windows
             try
             {
                 LibVlcPlayer.Play(item, _video.Handle);
-                _playerStatus.Text = "Reproduzindo: " + item.Name;
+                _playingItem = item;
+                _playerErrorReported = false;
+                _playerStatus.Text = "Solicitação enviada ao LibVLC · abrindo mídia…";
             }
-            catch
+            catch (Exception ex)
             {
-                _playerStatus.Text = "Não foi possível iniciar esta mídia.";
-                MessageBox.Show(this, "O player não conseguiu abrir a mídia. Verifique o runtime VLC, a URL e a compatibilidade do formato.", "XenaTV · Player", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                string logPath = AppDiagnostics.Write("player-start", ex, null, item);
+                string detail = AppDiagnostics.SafeSummary(ex, null, item);
+                _playerStatus.Text = "Falha ao iniciar: " + detail;
+                string logNotice = logPath == null ? "\nO log diagnóstico não pôde ser gravado." : "\nDiagnóstico local: " + logPath;
+                MessageBox.Show(this, "O player não iniciou a mídia: " + detail + logNotice,
+                    "XenaTV · Player", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -840,8 +1442,19 @@ namespace XenaTV.Windows
         {
             if (!LibVlcPlayer.Available) return;
             int state = LibVlcPlayer.State();
-            if (state == 6) _playerStatus.Text = "Reprodução concluída.";
-            else if (state == 7) _playerStatus.Text = "O player informou falha ao abrir a mídia.";
+            if (state == 1 || state == 2) _playerStatus.Text = state == 1 ? "Abrindo mídia…" : "Carregando buffer…";
+            else if (state == 3 && _playingItem != null) _playerStatus.Text = "Reproduzindo: " + _playingItem.Name;
+            else if (state == 6) _playerStatus.Text = "Reprodução concluída.";
+            else if (state == 7 && !_playerErrorReported)
+            {
+                _playerErrorReported = true;
+                string type = _playingItem == null ? "desconhecido" : _playingItem.Type;
+                string logPath = AppDiagnostics.Write("player-state-error", null, null, null, "LibVLC state=7; media-type=" + type);
+                _playerStatus.Text = "LibVLC informou erro ao abrir a mídia (state 7).";
+                string logNotice = logPath == null ? "\nO log diagnóstico não pôde ser gravado." : "\nDiagnóstico local: " + logPath;
+                MessageBox.Show(this, "O LibVLC aceitou a solicitação, mas depois informou falha de reprodução. Tipo: " + type + ". O estado 7 confirma erro; o runtime não expôs aqui um motivo mais específico." + logNotice,
+                    "XenaTV · Player", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
         private void ShowSources()
@@ -890,7 +1503,7 @@ namespace XenaTV.Windows
         {
             Text = "Adicionar playlist M3U por endereço"; Width = 620; Height = 330; StartPosition = FormStartPosition.CenterParent;
             BackColor = Color.FromArgb(18, 16, 26); ForeColor = Color.White; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
-            TableLayoutPanel layout = DialogHelpers.DialogLayout(this);
+            TableLayoutPanel layout = DialogHelpers.DialogLayout(this, 4);
             DialogHelpers.AddField(layout, "Nome da fonte", _name);
             DialogHelpers.AddField(layout, "Endereço M3U", _address);
             DialogHelpers.AddField(layout, "User-Agent (opcional)", _agent);
@@ -905,32 +1518,38 @@ namespace XenaTV.Windows
         private readonly TextBox _address = new TextBox();
         private readonly TextBox _user = new TextBox();
         private readonly TextBox _secret = new TextBox();
+        private readonly TextBox _agent = new TextBox();
+        private readonly TextBox _referer = new TextBox();
         public string SourceName { get { return _name.Text.Trim(); } }
         public string Address { get { return _address.Text.Trim(); } }
         public string UserName { get { return _user.Text.Trim(); } }
         public string Secret { get { return _secret.Text; } }
+        public string UserAgent { get { return _agent.Text.Trim(); } }
+        public string Referer { get { return _referer.Text.Trim(); } }
 
         public XtreamDialog()
         {
-            Text = "Adicionar Xtream Codes"; Width = 620; Height = 340; StartPosition = FormStartPosition.CenterParent;
+            Text = "Adicionar Xtream Codes"; Width = 620; Height = 430; StartPosition = FormStartPosition.CenterParent;
             BackColor = Color.FromArgb(18, 16, 26); ForeColor = Color.White; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
             _secret.PasswordChar = '●';
-            TableLayoutPanel layout = DialogHelpers.DialogLayout(this);
+            TableLayoutPanel layout = DialogHelpers.DialogLayout(this, 6);
             DialogHelpers.AddField(layout, "Nome da fonte", _name);
             DialogHelpers.AddField(layout, "Servidor/base (ex.: https://host:porta)", _address);
             DialogHelpers.AddField(layout, "Usuário", _user);
             DialogHelpers.AddField(layout, "Senha", _secret);
+            DialogHelpers.AddField(layout, "User-Agent (opcional)", _agent);
+            DialogHelpers.AddField(layout, "Referer (opcional)", _referer);
             DialogHelpers.AddButtons(layout);
         }
     }
 
     internal static class DialogHelpers
     {
-        public static TableLayoutPanel DialogLayout(Form form)
+        public static TableLayoutPanel DialogLayout(Form form, int fieldCount)
         {
-            TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 5 };
+            TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = fieldCount + 1 };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (int i = 0; i < 4; i++) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            for (int i = 0; i < fieldCount; i++) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50)); form.Controls.Add(layout); return layout;
         }
         public static void AddField(TableLayoutPanel layout, string label, TextBox input)
@@ -952,10 +1571,13 @@ namespace XenaTV.Windows
 
     internal static class TextBoxExtensions
     {
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int message, IntPtr wParam, string lParam);
+
         public static void PlaceholderTextCompat(this TextBox box, string text)
         {
             box.AccessibleDescription = text;
-            box.Text = "";
+            box.HandleCreated += delegate { SendMessage(box.Handle, 0x1501, new IntPtr(1), text); };
         }
     }
 
@@ -975,8 +1597,37 @@ namespace XenaTV.Windows
                 Check(items.Any(i => i.Type == "Episode"), "classificação de episódio", ref failures);
                 Check(items.Select(i => i.Id).Distinct().Count() == items.Count, "identidade sem colisão nesta fixture", ref failures);
                 Check(items.All(i => i.Url.Contains("xenatv-poc.wav")), "resolução de caminho local relativo", ref failures);
+                Source remoteM3u = new Source { Id = "remote-fixture", Kind = "M3U_URL", Address = "https://example.test/playlists/library.m3u?token=fixture-token" };
+                List<CatalogItem> remoteItems = CatalogImport.ParseM3u(
+                    "#EXTM3U\n#EXTINF:-1 group-title=\"Canais\",Canal Remoto\n../streams/live.m3u8?token=fixture-token", remoteM3u);
+                Check(remoteItems.Count == 1 && remoteItems[0].Url == "https://example.test/streams/live.m3u8?token=fixture-token",
+                    "M3U remoto resolve entrada relativa no host da playlist", ref failures);
+                Check(ThrowsInvalidData(() => CatalogImport.ParseM3u(
+                    "#EXTM3U\n#EXTINF:-1 group-title=\"Canais\",Entrada Local\nfile:///C:/Windows/win.ini", remoteM3u)),
+                    "M3U remoto rejeita esquema file://", ref failures);
+                Check(ThrowsInvalidData(() => CatalogImport.ParseM3u(
+                    "#EXTM3U\n#EXTINF:-1 group-title=\"Canais\",Esquema Incorreto\njavascript:alert(1)", remoteM3u)),
+                    "M3U remoto rejeita esquema não HTTP", ref failures);
+                Check(ThrowsInvalidData(() => CatalogImport.ParseM3u(
+                    "#EXTM3U\n#EXTINF:-1 group-title=\"Canais\",Caminho fora da origem\n..\\outside.wav", source)),
+                    "M3U local rejeita caminho que sai da pasta da playlist", ref failures);
+                string userSelectedMedia = Path.Combine(Path.GetTempPath(), "xenatv-local-fixture.wav");
+                List<CatalogItem> absoluteLocalItems = CatalogImport.ParseM3u(
+                    "#EXTM3U\n#EXTINF:-1 group-title=\"Filmes\",Mídia local selecionada\n" + userSelectedMedia, source);
+                Check(absoluteLocalItems.Count == 1 && absoluteLocalItems[0].Url == Path.GetFullPath(userSelectedMedia),
+                    "M3U local conserva caminhos absolutos escolhidos pelo usuário", ref failures);
+                SourceIdentityTests(ref failures);
+                Source headerSource = new Source { UserAgent = "XenaTV-fixture-agent", Referer = "https://example.test/allowed" };
+                HttpWebRequest headerRequest = CatalogImport.CreateRequest("https://example.test/player_api.php", headerSource);
+                Check(headerRequest.UserAgent == "XenaTV-fixture-agent" && headerRequest.Referer == "https://example.test/allowed",
+                    "requisições Xtream aplicam User-Agent e Referer da fonte", ref failures);
+                string sanitized = AppDiagnostics.Sanitize(
+                    "https://provider.test/live/fixture-user/fixture-password/33.ts?username=fixture-user&password=fixture-password&token=fixture-token",
+                    new Source { Address = "https://provider.test", UserName = "fixture-user", Secret = "fixture-password" }, null);
+                Check(!sanitized.Contains("fixture-user") && !sanitized.Contains("fixture-password") && !sanitized.Contains("fixture-token"),
+                    "redação remove usuário, senha e token de URLs", ref failures);
                 string fixtures = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "xtream");
-                Source xtream = new Source { Id = "xtream-fixture", Kind = "XTREAM", Address = "http://127.0.0.1:4178/player_api.php", UserName = "fixture-only", Secret = "not-a-secret" };
+                Source xtream = new Source { Id = "xtream-fixture", Kind = "XTREAM", Address = "http://127.0.0.1:4178/player_api.php", UserName = "fixture-only", Secret = "not-a-secret", UserAgent = "XenaTV-fixture-agent", Referer = "https://example.test/xtream" };
                 List<CatalogItem> apiItems = CatalogImport.ParseXtreamFixture(
                     File.ReadAllText(Path.Combine(fixtures, "live.json")),
                     File.ReadAllText(Path.Combine(fixtures, "live-categories.json")),
@@ -987,10 +1638,59 @@ namespace XenaTV.Windows
                 Check(apiItems.Count == 3, "fixtures Xtream: live, VOD e série", ref failures);
                 Check(apiItems.Any(i => i.Type == "Live") && apiItems.Any(i => i.Type == "Movie") && apiItems.Any(i => i.Type == "Series"),
                     "classificação Xtream preserva os três tipos", ref failures);
+                Check(apiItems.All(i => i.UserAgent == xtream.UserAgent && i.Referer == xtream.Referer),
+                    "mídias Xtream preservam User-Agent e Referer para playback", ref failures);
                 Check(apiItems.First(i => i.Type == "Series").Url == "", "série não é tratada como URL reproduzível", ref failures);
                 List<CatalogItem> episodes = CatalogImport.ParseEpisodesFixture(File.ReadAllText(Path.Combine(fixtures, "episodes.json")), xtream, "series-301", "Série de Teste");
                 Check(episodes.Count == 1 && episodes[0].Type == "Episode" && episodes[0].Season == 1,
                     "fixture Xtream mantém episódio e temporada separados", ref failures);
+                Check(episodes.Count == 1 && episodes[0].UserAgent == xtream.UserAgent && episodes[0].Referer == xtream.Referer,
+                    "episódios Xtream preservam User-Agent e Referer", ref failures);
+                Check(ThrowsInvalidData(() => CatalogImport.ParseEpisodesFixture(
+                    "{\"episodes\":{\"1\":[{\"id\":9,\"direct_source\":\"file:///C:/Windows/win.ini\"}]}}", xtream, "series-9", "Série")),
+                    "Xtream rejeita direct_source com esquema local", ref failures);
+                Source specialCredentials = new Source { Address = "https://example.test:8443/prefix/player_api.php", UserName = "user@name", Secret = "p/ass?&" };
+                string streamPath = CatalogImport.BuildStreamUri(specialCredentials, "live", "17", "ts");
+                Check(streamPath.IndexOf("user%40name", StringComparison.OrdinalIgnoreCase) >= 0, "URL Xtream codifica usuário em segmento separado", ref failures);
+                Check(streamPath.IndexOf("p%2Fass%3F%26", StringComparison.OrdinalIgnoreCase) >= 0,
+                    "URL Xtream codifica senha em segmento separado", ref failures);
+                AppState episodeState = new AppState {
+                    Sources = new List<Source> { xtream, new Source { Id = "other-source", Kind = "XTREAM" } },
+                    Items = new List<CatalogItem> {
+                        new CatalogItem { SourceId = xtream.Id, ParentId = "series-301", ProviderId = "episode-old-a", Type = "Episode" },
+                        new CatalogItem { SourceId = "other-source", ParentId = "series-301", ProviderId = "episode-b", Type = "Episode" }
+                    }
+                };
+                AppState mergedEpisodes = CatalogMerge.ReplaceEpisodes(episodeState, xtream.Id, "series-301", episodes);
+                Check(mergedEpisodes.Items.Count == 2 && mergedEpisodes.Items.Any(i => i.SourceId == "other-source" && i.ProviderId == "episode-b") &&
+                    mergedEpisodes.Items.Any(i => i.SourceId == xtream.Id && i.ProviderId == "401"),
+                    "substituição de episódios mantém outra fonte com o mesmo series_id", ref failures);
+                List<CatalogItem> viewItems = new List<CatalogItem> {
+                    new CatalogItem { Name = "Canal 1", Type = "Live", Category = "Esportes" },
+                    new CatalogItem { Name = "Filme 1", Type = "Movie", Category = "Ação" },
+                    new CatalogItem { Name = "Série 1", Type = "Series", Category = "Drama", SourceId = "source-a", ProviderId = "series-a" },
+                    new CatalogItem { Name = "Episódio 1", Type = "Episode", Category = "Drama", SourceId = "source-a", ParentId = "series-a" },
+                    new CatalogItem { Name = "Episódio de outra fonte", Type = "Episode", Category = "Drama", SourceId = "source-b", ParentId = "series-a" },
+                    new CatalogItem { Name = "Episódio de outra série", Type = "Episode", Category = "Comédia", SourceId = "source-a", ParentId = "series-b" }
+                };
+                Check(CatalogView.Filter(viewItems, "Series", "", "", CancellationToken.None).Count == 4,
+                    "filtro de Séries inclui séries e episódios", ref failures);
+                Check(CatalogView.Filter(viewItems, "Series", "", "", CancellationToken.None, "source-a", "series-a").Count == 1,
+                    "diretório de série filtra por fonte e identificador pai", ref failures);
+                Check(CatalogView.Categories(viewItems, "Series", CancellationToken.None, "source-a", "series-a").SequenceEqual(new[] { "Drama" }),
+                    "categorias do diretório usam somente episódios da série aberta", ref failures);
+                Check(CatalogView.Filter(viewItems, "Movie", "Ação", "filme", CancellationToken.None).Count == 1,
+                    "busca e categoria combinam sem misturar tipos", ref failures);
+                Check(CatalogView.Categories(viewItems, "Series", CancellationToken.None).SequenceEqual(new[] { "Comédia", "Drama" }),
+                    "categorias de Séries são únicas e ordenadas", ref failures);
+                bool cancellationObserved = false;
+                using (CancellationTokenSource cancelled = new CancellationTokenSource())
+                {
+                    cancelled.Cancel();
+                    try { CatalogView.Filter(viewItems, "All", "", "", cancelled.Token); }
+                    catch (OperationCanceledException) { cancellationObserved = true; }
+                }
+                Check(cancellationObserved, "filtro obedece cancelamento de busca obsoleta", ref failures);
                 AppState testState = new AppState(); testState.Sources.Add(new Source { Id = "fake", Name = "Fonte fictícia", Secret = "senha-falsa" }); testState.Items.AddRange(items);
                 string temp = Path.Combine(Path.GetTempPath(), "xenatv-selftest-" + Guid.NewGuid().ToString("N") + ".dpapi");
                 SaveRoundTrip(temp, testState, ref failures);
@@ -1019,9 +1719,25 @@ namespace XenaTV.Windows
             finally { if (File.Exists(path)) File.Delete(path); }
         }
 
+        private static void SourceIdentityTests(ref int failures)
+        {
+            Source accountOne = new Source { Kind = "XTREAM", Address = "https://Host.test:443/prefix/player_api.php", UserName = "account-one", Secret = "old-password" };
+            Source accountTwo = new Source { Kind = "XTREAM", Address = "https://host.test:443/prefix/get.php", UserName = "account-two", Secret = "other-password" };
+            Source rotatedPassword = new Source { Kind = "XTREAM", Address = "https://host.test:443/prefix", UserName = "account-one", Secret = "new-password" };
+            Check(!SourceIdentity.Same(accountOne, accountTwo), "Xtream distingue contas no mesmo servidor", ref failures);
+            Check(SourceIdentity.Same(accountOne, rotatedPassword), "Xtream conserva identidade ao rotacionar a senha", ref failures);
+        }
+
+        private static bool ThrowsInvalidData(Action action)
+        {
+            try { action(); return false; }
+            catch (InvalidDataException) { return true; }
+        }
+
         private static void Check(bool ok, string name, ref int failures)
         {
-            Console.WriteLine((ok ? "PASS " : "FAIL ") + name);
+            string result = (ok ? "PASS " : "FAIL ") + name;
+            Console.WriteLine(result);
             if (!ok) failures++;
         }
     }

@@ -4,7 +4,9 @@ Primeira versão funcional isolada: importação M3U (arquivo/endereço), import
 
 ## Abrir
 
-No pacote pronto, dê dois cliques em Start-XenaTV.cmd ou XenaTV.Windows.exe. O aplicativo roda como o usuário atual, sem elevação.
+Depois de compilar com `build.ps1`, extraia o ZIP local e dê dois cliques em Start-XenaTV.cmd ou XenaTV.Windows.exe. O aplicativo roda como o usuário atual, sem elevação. Como o repositório é público, os pacotes executáveis recém-gerados ficam no checkout local e não são enviados à branch.
+
+O instalador `windows/releases/XenaTV-Windows-0.1-Setup.exe` instala em `%LOCALAPPDATA%\Programs\XenaTV`, sem solicitar privilégios de administrador, cria um atalho no Menu Iniciar e abre o aplicativo. Ele não remove arquivos de uma instalação anterior nem altera os dados de catálogo em `%LOCALAPPDATA%\XenaTV\Windows`. Para desinstalar esta versão inicial, feche o aplicativo, apague a pasta do programa e remova o atalho; os dados DPAPI ficam preservados.
 
 Para compilar neste ambiente, abra PowerShell nesta pasta e execute:
 
@@ -25,7 +27,7 @@ O comando usa somente o compilador C# do .NET Framework presente no Windows. Nã
 - Formulário Xtream Codes consulta player_api.php e importa categorias, canais, VOD e catálogo de séries.
 - Carrega episódios sob demanda ao abrir uma série Xtream.
 - Áreas separadas de TV ao vivo, Filmes, Séries e Todos os itens.
-- Busca com debounce executada em background e filtro por categoria.
+- Busca com debounce executada em background, cancelamento de filtros obsoletos e categorias recalculadas apenas ao trocar seção ou importar fonte.
 - Duplo clique ou Enter reproduz item selecionável no player LibVLC integrado.
 - User-Agent e Referer opcionais para fonte M3U; opções EXT-XVLCOPT conhecidas são aplicadas por mídia.
 - Importação é preparada em memória e só substitui os itens daquela fonte depois de receber e persistir o catálogo completo. Falha conserva o catálogo anterior.
@@ -45,19 +47,22 @@ O teste cobre parsing de M3U, fixtures JSON Xtream, identidade básica e round-t
 ## Limitações desta versão
 
 - A classificação M3U é heurística baseada em grupo, título e extensão; itens ambíguos permanecem como “Revisar tipo”.
-- A rede local do sandbox negou connect() com EACCES. As rotas/headers da PoC anterior passaram testes em memória, mas M3U remoto e Xtream não tiveram uma chamada HTTP efetiva nesta sessão.
-- O motor e os controles nativos foram compilados, mas playback visual integrado ainda precisa de validação na janela do aplicativo. O smoke HLS anterior foi por arquivo local e saída dummy, não valida esta integração.
+- O teste do proprietário encontrou falha ao abrir categorias/diretórios e falha de reprodução de canais e filmes. A causa desses casos ainda não foi reproduzida porque não há uma fonte autorizada nem o mesmo ambiente de reprodução disponível nesta sessão. Falhas de filtro, importação, episódios e estado de erro do LibVLC agora geram diagnóstico local sanitizado em `%LOCALAPPDATA%\XenaTV\Windows\logs`.
+- O estado `Error` do LibVLC é detectado e registrado, mas a API integrada nesta versão não fornece um diagnóstico específico que diferencie autenticação HTTP, formato, codec e rede.
+- Não há benchmark de memória/latência com catálogo real de 250.000 itens; o limite é defensivo e os testes desta etapa usam fixtures pequenas.
+- A rede local do sandbox negou connect() com EACCES. M3U remoto e Xtream não tiveram uma chamada HTTP efetiva nesta etapa. Os testes de cabeçalho confirmam a configuração do `HttpWebRequest`, não a resposta de um servidor.
+- Reprodução real de vídeo IPTV e reprodução integrada visível na janela continuam pendentes; uma solicitação aceita pelo LibVLC não comprova que a mídia começou.
 - Variantes M3U avançadas, faixas de áudio, legendas, reconexão, DRM, favoritos, histórico e exportação ainda não estão implementados.
 - Credenciais aparecem apenas no formulário de entrada e na memória durante uso; o armazenamento local é criptografado com DPAPI CurrentUser. Não há sincronização ou recuperação da credencial em outra conta Windows.
-- Não existe instalador MSI; esta entrega é uma pasta portátil que depende do VLC 64-bit instalado.
+- O instalador é um executável simples por usuário, sem assinatura digital ou entrada em “Aplicativos instalados”; o Windows pode exibir um aviso SmartScreen. Ele usa o mesmo requisito de .NET Framework 4.8 e VLC 64-bit do pacote portátil.
+
 ## Validação executada nesta entrega
 
 - Compilação x64 concluída com o compilador C# do .NET Framework existente; não houve instalação de SDK ou pacote.
-- Interface WinForms aberta como janela Windows. A captura desta execução mostra a janela real do XenaTV.
-- Importação pela interface da fixture M3U local concluída. As áreas TV, Filmes e Séries exibiram separadamente um item cada.
-- Duplo clique no episódio WAV sintético chamou o LibVLC integrado; a UI registrou Reprodução concluída.
-- Teste automatizado: 12 verificações passaram, incluindo parsing Xtream/episódios e round-trip DPAPI com senha fictícia. Evidência stdout: outputs\xenatv-selftest.stdout.log; exit code 0.
-- M3U remoto e chamada real Xtream não testados nesta sessão porque a tentativa de TCP loopback recebeu EACCES antes do HTTP. Não foram usadas fontes privadas.
+- O teste automatizado executa 33 verificações sintéticas: parsing M3U e Xtream, rejeição de esquemas remotos/caminhos relativos locais inseguros, identidade de fontes, redação de credenciais, headers, categorias e filtros, preservação de episódios de outra fonte e DPAPI com senha fictícia. Resultado observado nesta compilação: `SELFTEST: PASS` e código de saída 0.
+- O smoke test do instalador executou sem interface, extraiu o pacote em pasta temporária e confirmou executável e atalho do Menu Iniciar. O instalador também concluiu o teste `--self-test-install` com código 0.
+- A comparação da configuração de cabeçalhos verificou User-Agent e Referer nos objetos de requisição; não foi feita requisição de rede.
+- O smoke test do executável abre a janela principal em um perfil temporário isolado. Não foram validadas interações por clique nem playback visual nesta etapa. Não foram usadas fontes privadas nem credenciais reais.
 
-O teste visual importou a fixture sintética para o armazenamento DPAPI deste usuário; por isso, nesta conta de Windows, o app abre com esses três itens de teste. Eles vieram de uma playlist M3U real de fixture e não são cards embutidos no catálogo.
+Os testes usam somente fixtures locais e valores fictícios. Eles não comprovam funcionamento com servidor IPTV real.
 
