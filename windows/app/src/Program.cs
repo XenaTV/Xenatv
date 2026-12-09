@@ -2241,8 +2241,9 @@ namespace XenaTV.Windows
                 List<CatalogItem> multiSeriesItems = CatalogImport.ParseM3u(multiSeriesM3u,
                     new Source { Id = "multi-series", Kind = "M3U_URL", Address = "https://example.test/list.m3u" });
                 List<CatalogItem> multiSeriesFolders = multiSeriesItems.Where(i => i.Type == "Series").ToList();
-                Check(multiSeriesFolders.Count == 2 &&
-                    multiSeriesItems.Count(i => i.Type == "Episode" && i.ParentId == multiSeriesFolders.FirstOrDefault(s => s.Name == "Série Alfa")?.ProviderId) == 2,
+                CatalogItem alphaFolder = multiSeriesFolders.FirstOrDefault(folder => folder.Name == "Série Alfa");
+                Check(multiSeriesFolders.Count == 2 && alphaFolder != null &&
+                    multiSeriesItems.Count(i => i.Type == "Episode" && i.ParentId == alphaFolder.ProviderId) == 2,
                     "M3U agrupa várias temporadas/episódios por série sem misturar títulos", ref failures);
                 int reportedProgress = -1;
                 List<CatalogItem> progressItems = CatalogImport.ParseM3u(m3u, source, CancellationToken.None, count => reportedProgress = count);
