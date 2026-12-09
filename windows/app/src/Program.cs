@@ -526,13 +526,23 @@ namespace XenaTV.Windows
                 CatalogItem episode = items[i];
                 if (episode == null || episode.Type != "Episode") continue;
                 Match match = EpisodePattern.Match(episode.Name ?? "");
-                if (!match.Success) continue;
-
-                string seriesName = (episode.Name ?? "").Substring(0, match.Index)
-                    .Trim(' ', '-', '–', '—', '_', ':', '|', '.');
-                if (String.IsNullOrWhiteSpace(seriesName)) continue;
-
+                string seriesName = match.Success
+                    ? (episode.Name ?? "").Substring(0, match.Index).Trim(' ', '-', '–', '—', '_', ':', '|', '.')
+                    : "";
                 string category = String.IsNullOrWhiteSpace(episode.Category) ? "Sem categoria" : episode.Category;
+                if (String.IsNullOrWhiteSpace(seriesName))
+                {
+                    string normalizedCategory = category.Trim().ToLowerInvariant();
+                    if (normalizedCategory == "series" || normalizedCategory == "séries" ||
+                        normalizedCategory == "serie" || normalizedCategory == "série" ||
+                        normalizedCategory == "episodes" || normalizedCategory == "episódios" ||
+                        normalizedCategory == "episode" || normalizedCategory == "episódio" ||
+                        normalizedCategory == "anime" || normalizedCategory == "animes" ||
+                        normalizedCategory == "dorama" || normalizedCategory == "doramas" ||
+                        normalizedCategory == "sem categoria" || normalizedCategory == "diversos")
+                        continue;
+                    seriesName = category;
+                }
                 string key = category + "\n" + seriesName;
                 CatalogItem series;
                 if (!seriesByKey.TryGetValue(key, out series))
@@ -2245,6 +2255,12 @@ namespace XenaTV.Windows
                 Check(multiSeriesFolders.Count == 2 && alphaFolder != null &&
                     multiSeriesItems.Count(i => i.Type == "Episode" && i.ParentId == alphaFolder.ProviderId) == 2,
                     "M3U agrupa várias temporadas/episódios por série sem misturar títulos", ref failures);
+                List<CatalogItem> categoryNamedSeries = CatalogImport.ParseM3u(
+                    "#EXTM3U\\n#EXTINF:-1 group-title=\"The Office\",S01E01 Pilot\\nhttps://example.test/series/office/1",
+                    new Source { Id = "category-series", Kind = "M3U_URL", Address = "https://example.test/list.m3u" });
+                Check(categoryNamedSeries.Any(i => i.Type == "Series" && i.Name == "The Office") &&
+                    categoryNamedSeries.Any(i => i.Type == "Episode" && !String.IsNullOrEmpty(i.ParentId)),
+                    "M3U usa o grupo como nome quando o episódio começa pelo código da temporada", ref failures);
                 int reportedProgress = -1;
                 List<CatalogItem> progressItems = CatalogImport.ParseM3u(m3u, source, CancellationToken.None, count => reportedProgress = count);
                 Check(progressItems.Count == 4 && reportedProgress == 4, "parser M3U informa mídias e pastas no progresso final", ref failures);
