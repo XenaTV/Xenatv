@@ -814,6 +814,8 @@ namespace XenaTV.Windows
 
         public static void Play(CatalogItem item, IntPtr hwnd)
         {
+            if (item == null) throw new ArgumentNullException("item");
+            if (String.IsNullOrWhiteSpace(item.Url)) throw new InvalidDataException("O item selecionado não possui um endereço de mídia válido.");
             Initialize(hwnd);
             Stop();
             Uri fileUri;
@@ -830,7 +832,11 @@ namespace XenaTV.Windows
                 AddOption(":http-referrer=" + item.Referer);
             AddOption(":network-caching=1500");
             libvlc_media_player_set_media(_player, _media);
-            if (libvlc_media_player_play(_player) != 0) throw new InvalidOperationException("LibVLC recusou iniciar a mídia.");
+            if (libvlc_media_player_play(_player) != 0)
+            {
+                Stop();
+                throw new InvalidOperationException("LibVLC recusou iniciar a mídia.");
+            }
         }
 
         private static void AddOption(string value)
@@ -895,7 +901,7 @@ namespace XenaTV.Windows
         public IList<CatalogItem> Items
         {
             get { return _items; }
-            set { _items = value ?? new List<CatalogItem>(); _selectedIndex = _items.Count == 0 ? -1 : Math.Min(_selectedIndex, _items.Count - 1); UpdateScrollExtent(); Invalidate(); }
+            set { _items = value ?? new List<CatalogItem>(); _selectedIndex = -1; _hoverIndex = -1; UpdateScrollExtent(); Invalidate(); }
         }
 
         public CatalogCardGrid()
