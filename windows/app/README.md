@@ -12,7 +12,7 @@ Para compilar neste ambiente, abra PowerShell nesta pasta e execute:
 
     pwsh -NoProfile -File .\build.ps1
 
-O comando usa somente o compilador C# do .NET Framework presente no Windows. Não baixa nem instala pacotes.
+O comando usa somente o compilador C# do .NET Framework presente no Windows. Antes de gerar ZIP e instalador, executa automaticamente `--self-test`; se a compilação ou os testes falharem, a geração dos pacotes é interrompida. Não baixa nem instala pacotes. As saídas são locais e estão no `.gitignore`, para impedir que executáveis antigos sejam confundidos com uma compilação atual.
 
 ## Requisitos
 
