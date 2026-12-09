@@ -1433,6 +1433,9 @@ namespace XenaTV.Windows
         private CancellationTokenSource _importCancellation;
         private bool _reclassifying;
         private bool _loadingEpisodes;
+        private bool _stateLoading = true;
+        private bool _stateLoadFailed;
+        private bool _closing;
         private readonly Dictionary<string, Button> _sectionButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
         private List<CatalogItem> _visible = new List<CatalogItem>();
         private CancellationTokenSource _catalogFilterCancellation;
@@ -1455,8 +1458,10 @@ namespace XenaTV.Windows
             ForeColor = Color.FromArgb(245, 241, 250);
             Font = new Font("Segoe UI", 10F);
             KeyPreview = true;
-            _state = AppStore.Load();
+            _state = new AppState();
             BuildLayout();
+            SetImportControls(false);
+            _status.Text = "Carregando catálogo local em segundo plano…";
             _filterTimer.Interval = 250;
             _filterTimer.Tick += delegate { _filterTimer.Stop(); RefreshCatalogAsync(); };
             _playerTimer.Interval = 500;
@@ -1572,15 +1577,44 @@ namespace XenaTV.Windows
             Load += delegate {
                 try { LibVlcPlayer.Initialize(_video.Handle); _playerStatus.Text = "LibVLC nativo disponível"; }
                 catch { _playerStatus.Text = "Player indisponível: instale VLC 64 bits para habilitar reprodução."; }
-                RefreshCatalogAsync(true);
             };
+            Shown += async delegate { await LoadStateAsync(); };
             FormClosing += delegate {
+                _closing = true;
                 _filterTimer.Stop(); _playerTimer.Stop();
                 _catalogRefreshVersion++;
                 CancelCatalogFilter();
                 if (_importCancellation != null) _importCancellation.Cancel();
                 LibVlcPlayer.Dispose();
             };
+        }
+
+        private async Task LoadStateAsync()
+        {
+            try
+            {
+                AppState loaded = await Task.Run(() => AppStore.Load());
+                if (IsDisposed || _closing) return;
+                _state = loaded ?? new AppState();
+                _stateLoading = false;
+                SetImportControls(true);
+                _status.Text = _state.Items.Count == 0
+                    ? "Pronto. Adicione uma playlist M3U ou uma fonte Xtream."
+                    : "Catálogo restaurado: " + _state.Items.Count.ToString("N0") + " itens em " + _state.Sources.Count.ToString("N0") + " fontes.";
+                RefreshCatalogAsync(true);
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed || _closing) return;
+                _stateLoading = false;
+                _stateLoadFailed = true;
+                AppDiagnostics.Write("startup-load", ex);
+                SetImportControls(false, false);
+                _status.Text = "Não foi possível abrir o catálogo local. Dados preservados; aplicativo em modo seguro.";
+                MessageBox.Show(this,
+                    "O catálogo local não pôde ser carregado. O arquivo original foi preservado e nenhuma importação será permitida para evitar sobrescrever seus dados.\n\nDetalhe: " + AppDiagnostics.SafeSummary(ex),
+                    "XenaTV · Catálogo local", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void AddNav(FlowLayoutPanel nav, string caption, string key)
@@ -1732,7 +1766,7 @@ namespace XenaTV.Windows
 
         private async Task ImportSourceAsync(Source incoming)
         {
-            if (_importCancellation != null || _reclassifying || _loadingEpisodes) return;
+            if (_stateLoading || _stateLoadFailed || _importCancellation != null || _reclassifying || _loadingEpisodes) return;
             _importCancellation = new CancellationTokenSource();
             CancellationToken importToken = _importCancellation.Token;
             SetImportControls(false);
@@ -1793,7 +1827,7 @@ namespace XenaTV.Windows
 
         private async Task ReclassifyItemAsync(CatalogItem item, string newType)
         {
-            if (item == null || _importCancellation != null || _reclassifying || _loadingEpisodes) return;
+            if (_stateLoading || _stateLoadFailed || item == null || _importCancellation != null || _reclassifying || _loadingEpisodes) return;
             _reclassifying = true;
             try
             {
@@ -1818,16 +1852,16 @@ namespace XenaTV.Windows
             finally { _reclassifying = false; }
         }
 
-        private void SetImportControls(bool enabled)
+        private void SetImportControls(bool enabled, bool waitCursor = true)
         {
             foreach (Button button in _importButtons) button.Enabled = enabled;
             if (_cancelImportButton != null) _cancelImportButton.Enabled = !enabled && _importCancellation != null;
-            UseWaitCursor = !enabled;
+            UseWaitCursor = waitCursor && !enabled;
         }
 
         private async Task PlayOrOpenSeriesAsync(CatalogItem item)
         {
-            if (item == null) return;
+            if (_stateLoading || _stateLoadFailed || item == null) return;
             if (item.Type == "Series" && String.IsNullOrWhiteSpace(item.Url))
             {
                 if (_loadingEpisodes || _importCancellation != null || _reclassifying) return;
