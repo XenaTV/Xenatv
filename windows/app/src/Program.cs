@@ -612,7 +612,7 @@ namespace XenaTV.Windows
                 using (WebResponse response = request.GetResponse())
                 using (Stream stream = response.GetResponseStream())
                 using (MemoryStream buffer = ReadLimited(stream, MaxResponseBytes))
-                    return Json().DeserializeObject(Encoding.UTF8.GetString(buffer.ToArray()));
+                    return Json().DeserializeObject(Encoding.UTF8.GetString(buffer.GetBuffer(), 0, checked((int)buffer.Length)));
             }
             catch (WebException ex)
             {
@@ -657,15 +657,23 @@ namespace XenaTV.Windows
         private static MemoryStream ReadLimited(Stream input, int maxBytes)
         {
             MemoryStream output = new MemoryStream();
-            byte[] block = new byte[65536];
-            int read;
-            while ((read = input.Read(block, 0, block.Length)) > 0)
+            try
             {
-                if (output.Length + read > maxBytes) throw new InvalidDataException("A resposta excedeu o limite local de 100 MB.");
-                output.Write(block, 0, read);
+                byte[] block = new byte[65536];
+                int read;
+                while ((read = input.Read(block, 0, block.Length)) > 0)
+                {
+                    if (output.Length + read > maxBytes) throw new InvalidDataException("A resposta excedeu o limite local de 100 MB.");
+                    output.Write(block, 0, read);
+                }
+                output.Position = 0;
+                return output;
             }
-            output.Position = 0;
-            return output;
+            catch
+            {
+                output.Dispose();
+                throw;
+            }
         }
 
         private static JavaScriptSerializer Json()
