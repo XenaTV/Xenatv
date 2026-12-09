@@ -728,6 +728,13 @@ namespace XenaTV.Windows
             return result;
         }
 
+        public static string ResolveCategory(IList<string> categories, string selected)
+        {
+            if (String.IsNullOrWhiteSpace(selected)) return "";
+            return categories != null && categories.Any(category =>
+                String.Equals(category, selected, StringComparison.OrdinalIgnoreCase)) ? selected : "";
+        }
+
         public static List<string> Categories(IList<CatalogItem> items, string section, CancellationToken cancellationToken, string focusedSeriesSourceId = null, string focusedSeriesId = null)
         {
             HashSet<string> unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1314,10 +1321,13 @@ namespace XenaTV.Windows
             _catalogFilterCancellation = current;
             int requestVersion = ++_catalogRefreshVersion;
             Task.Run(() => {
-                CatalogRefreshResult result = new CatalogRefreshResult {
-                    Items = CatalogView.Filter(snapshot, section, category, query, current.Token, focusedSourceId, focusedSeriesId)
-                };
-                if (updateCategories) result.Categories = CatalogView.Categories(snapshot, section, current.Token, focusedSourceId, focusedSeriesId);
+                CatalogRefreshResult result = new CatalogRefreshResult();
+                if (updateCategories)
+                {
+                    result.Categories = CatalogView.Categories(snapshot, section, current.Token, focusedSourceId, focusedSeriesId);
+                    category = CatalogView.ResolveCategory(result.Categories, category);
+                }
+                result.Items = CatalogView.Filter(snapshot, section, category, query, current.Token, focusedSourceId, focusedSeriesId);
                 return result;
             }, current.Token).ContinueWith(task => {
                 if (Object.ReferenceEquals(_catalogFilterCancellation, current)) _catalogFilterCancellation = null;
@@ -1766,6 +1776,10 @@ namespace XenaTV.Windows
                     "busca e categoria combinam sem misturar tipos", ref failures);
                 Check(CatalogView.Categories(viewItems, "Series", CancellationToken.None).SequenceEqual(new[] { "Comédia", "Drama" }),
                     "categorias de Séries são únicas e ordenadas", ref failures);
+                Check(CatalogView.ResolveCategory(new[] { "Ação", "Drama" }, "Esportes") == "",
+                    "troca de seção limpa categoria que não existe na nova área", ref failures);
+                Check(CatalogView.ResolveCategory(new[] { "Ação", "Drama" }, "drama") == "drama",
+                    "troca de seção conserva categoria válida sem diferenciar maiúsculas", ref failures);
                 bool cancellationObserved = false;
                 using (CancellationTokenSource cancelled = new CancellationTokenSource())
                 {
