@@ -1585,12 +1585,16 @@ namespace XenaTV.Windows
                 Source prior = _state.Sources.FirstOrDefault(s => SourceIdentity.Same(s, incoming));
                 if (prior != null) incoming.Id = prior.Id;
                 List<CatalogItem> imported = await Task.Run(() => CatalogImport.Import(incoming, importToken, ReportImportProgress));
+                importToken.ThrowIfCancellationRequested();
                 if (imported.Count == 0) throw new InvalidDataException("A fonte não retornou itens importáveis.");
+                _cancelImportButton.Enabled = false;
+                _status.Text = "Importação concluída. Salvando catálogo protegido…";
                 AppState candidate = new AppState();
                 candidate.Sources = _state.Sources.Where(s => s.Id != incoming.Id).ToList();
                 candidate.Sources.Add(incoming);
                 candidate.Items = _state.Items.Where(i => i.SourceId != incoming.Id).ToList();
                 candidate.Items.AddRange(imported);
+                importToken.ThrowIfCancellationRequested();
                 await Task.Run(() => AppStore.Save(candidate));
                 _state = candidate;
                 RefreshCatalogAsync(true);
