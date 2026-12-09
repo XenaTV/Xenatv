@@ -782,6 +782,8 @@ namespace XenaTV.Windows
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern int libvlc_media_player_get_state(IntPtr player);
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr libvlc_errmsg();
+        [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr libvlc_media_new_location(IntPtr instance, IntPtr mrl);
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr libvlc_media_new_path(IntPtr instance, IntPtr path);
@@ -870,6 +872,20 @@ namespace XenaTV.Windows
         public static int State()
         {
             return _player == IntPtr.Zero ? 0 : libvlc_media_player_get_state(_player);
+        }
+
+        public static string LastError()
+        {
+            IntPtr message = libvlc_errmsg();
+            if (message == IntPtr.Zero) return "";
+            List<byte> bytes = new List<byte>();
+            for (int i = 0; i < 2048; i++)
+            {
+                byte value = Marshal.ReadByte(message, i);
+                if (value == 0) break;
+                bytes.Add(value);
+            }
+            return Encoding.UTF8.GetString(bytes.ToArray());
         }
 
         public static void Dispose()
@@ -1538,10 +1554,13 @@ namespace XenaTV.Windows
             {
                 _playerErrorReported = true;
                 string type = _playingItem == null ? "desconhecido" : _playingItem.Type;
-                string logPath = AppDiagnostics.Write("player-state-error", null, null, null, "LibVLC state=7; media-type=" + type);
-                _playerStatus.Text = "LibVLC informou erro ao abrir a mídia (state 7).";
+                string nativeError = AppDiagnostics.Sanitize(LibVlcPlayer.LastError(), null, _playingItem).Replace('\r', ' ').Replace('\n', ' ').Trim();
+                if (nativeError.Length > 320) nativeError = nativeError.Substring(0, 320) + "…";
+                string detail = String.IsNullOrWhiteSpace(nativeError) ? "O runtime não forneceu detalhes adicionais." : nativeError;
+                string logPath = AppDiagnostics.Write("player-state-error", null, null, _playingItem, "LibVLC state=7; media-type=" + type + "; detail=" + detail);
+                _playerStatus.Text = "Falha de reprodução: " + detail;
                 string logNotice = logPath == null ? "\nO log diagnóstico não pôde ser gravado." : "\nDiagnóstico local: " + logPath;
-                MessageBox.Show(this, "O LibVLC aceitou a solicitação, mas depois informou falha de reprodução. Tipo: " + type + ". O estado 7 confirma erro; o runtime não expôs aqui um motivo mais específico." + logNotice,
+                MessageBox.Show(this, "O LibVLC aceitou a solicitação, mas depois informou falha de reprodução. Tipo: " + type + ". Detalhe: " + detail + logNotice,
                     "XenaTV · Player", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
