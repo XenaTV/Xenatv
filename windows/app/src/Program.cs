@@ -2150,7 +2150,7 @@ namespace XenaTV.Windows
                 catch (InvalidDataException) { oversizedM3uLineRejected = true; }
                 Check(oversizedM3uLineRejected, "parser M3U limita linhas individuais a 1 MiB", ref failures);
                 List<CatalogItem> crlfItems = CatalogImport.ParseM3u(
-                    "#EXTM3U\\r\\n#EXTINF:-1 group-title=\\\"Filmes\\\",CRLF\\r\\nhttps://example.test/movie/crlf.mp4\\r\\n",
+                    "#EXTM3U\r\n#EXTINF:-1 group-title=\"Filmes\",CRLF\r\nhttps://example.test/movie/crlf.mp4\r\n",
                     new Source { Id = "crlf-fixture", Kind = "M3U_URL", Address = "https://example.test/list.m3u" });
                 Check(crlfItems.Count == 1 && crlfItems[0].Name == "CRLF", "parser M3U preserva linhas Windows CRLF", ref failures);
                 List<CatalogItem> quotedCommaItems = CatalogImport.ParseM3u(
