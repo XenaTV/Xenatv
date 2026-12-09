@@ -983,6 +983,7 @@ namespace XenaTV.Windows
     {
         public List<CatalogItem> Items { get; set; }
         public List<string> Categories { get; set; }
+        public string SelectedCategory { get; set; }
     }
 
     internal static class CatalogView
@@ -1017,8 +1018,10 @@ namespace XenaTV.Windows
         public static string ResolveCategory(IList<string> categories, string selected)
         {
             if (String.IsNullOrWhiteSpace(selected)) return "";
-            return categories != null && categories.Any(category =>
-                String.Equals(category, selected, StringComparison.OrdinalIgnoreCase)) ? selected : "";
+            if (categories == null) return "";
+            string match = categories.FirstOrDefault(category =>
+                String.Equals(category, selected, StringComparison.OrdinalIgnoreCase));
+            return match ?? "";
         }
 
         public static List<string> Categories(IList<CatalogItem> items, string section, CancellationToken cancellationToken, string focusedSeriesSourceId = null, string focusedSeriesId = null)
@@ -1716,6 +1719,7 @@ namespace XenaTV.Windows
                 {
                     result.Categories = CatalogView.Categories(snapshot, section, current.Token, focusedSourceId, focusedSeriesId);
                     category = CatalogView.ResolveCategory(result.Categories, category);
+                    result.SelectedCategory = category;
                 }
                 result.Items = CatalogView.Filter(snapshot, section, category, query, current.Token, focusedSourceId, focusedSeriesId);
                 return result;
@@ -1741,7 +1745,7 @@ namespace XenaTV.Windows
                     : _visible.Count.ToString("N0") + " itens · busca e filtro aplicados localmente";
                 if (updateCategories)
                 {
-                    RefreshCategories(task.Result.Categories);
+                    RefreshCategories(task.Result.Categories, task.Result.SelectedCategory);
                     _categoriesNeedRefresh = false;
                 }
             }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -1770,9 +1774,9 @@ namespace XenaTV.Windows
             if (active != null) active.Cancel();
         }
 
-        private void RefreshCategories(List<string> categories)
+        private void RefreshCategories(List<string> categories, string preferredCategory)
         {
-            string previous = _category.SelectedIndex > 0 ? Convert.ToString(_category.SelectedItem) : "";
+            string previous = preferredCategory ?? "";
             _updatingCategories = true;
             _category.BeginUpdate(); _category.Items.Clear(); _category.Items.Add("Todas as categorias");
             foreach (string item in categories) _category.Items.Add(item);
@@ -2303,6 +2307,8 @@ namespace XenaTV.Windows
                     "categorias de Séries são únicas e ordenadas", ref failures);
                 Check(CatalogView.ResolveCategory(new[] { "Ação", "Drama" }, "Esportes") == "",
                     "troca de seção limpa categoria que não existe na nova área", ref failures);
+                Check(CatalogView.ResolveCategory(new[] { "AÇÃO", "Drama" }, "Ação") == "AÇÃO",
+                    "troca de seção preserva a categoria usando o nome canônico", ref failures);
                 Check(CatalogView.ResolveCategory(new[] { "Ação", "Drama" }, "drama") == "drama",
                     "troca de seção conserva categoria válida sem diferenciar maiúsculas", ref failures);
                 bool cancellationObserved = false;
