@@ -2233,6 +2233,17 @@ namespace XenaTV.Windows
                     "área Séries mostra pastas, não episódios soltos duplicados", ref failures);
                 Check(CatalogView.Filter(items, "Series", "", "", CancellationToken.None, source.Id, m3uSeries == null ? "" : m3uSeries.ProviderId).Count == 1,
                     "pasta M3U abre os episódios associados", ref failures);
+                string multiSeriesM3u =
+                    "#EXTM3U\\n" +
+                    "#EXTINF:-1 group-title=\"Series\",Série Alfa S01E01 Piloto\\nhttps://example.test/series/alfa/1\\n" +
+                    "#EXTINF:-1 group-title=\"Series\",Série Alfa S01E02 Segundo episódio\\nhttps://example.test/series/alfa/2\\n" +
+                    "#EXTINF:-1 group-title=\"Series\",Série Beta S01E01 Estreia\\nhttps://example.test/series/beta/1\\n";
+                List<CatalogItem> multiSeriesItems = CatalogImport.ParseM3u(multiSeriesM3u,
+                    new Source { Id = "multi-series", Kind = "M3U_URL", Address = "https://example.test/list.m3u" });
+                List<CatalogItem> multiSeriesFolders = multiSeriesItems.Where(i => i.Type == "Series").ToList();
+                Check(multiSeriesFolders.Count == 2 &&
+                    multiSeriesItems.Count(i => i.Type == "Episode" && i.ParentId == multiSeriesFolders.FirstOrDefault(s => s.Name == "Série Alfa")?.ProviderId) == 2,
+                    "M3U agrupa várias temporadas/episódios por série sem misturar títulos", ref failures);
                 int reportedProgress = -1;
                 List<CatalogItem> progressItems = CatalogImport.ParseM3u(m3u, source, CancellationToken.None, count => reportedProgress = count);
                 Check(progressItems.Count == 4 && reportedProgress == 4, "parser M3U informa mídias e pastas no progresso final", ref failures);
