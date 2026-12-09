@@ -1117,11 +1117,14 @@ namespace XenaTV.Windows
         private static IntPtr _player;
         private static IntPtr _media;
         private static string _vlcDirectory;
+        private static IntPtr _vlcModule;
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool SetDllDirectory(string path);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr LoadLibrary(string path);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool FreeLibrary(IntPtr module);
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr libvlc_new(int argc, IntPtr argv);
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
@@ -1161,14 +1164,35 @@ namespace XenaTV.Windows
             _vlcDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "VideoLAN", "VLC");
             string library = Path.Combine(_vlcDirectory, "libvlc.dll");
             if (!File.Exists(library)) throw new FileNotFoundException("VLC de 64 bits não encontrado em Program Files.", library);
-            SetDllDirectory(_vlcDirectory);
-            Environment.SetEnvironmentVariable("VLC_PLUGIN_PATH", Path.Combine(_vlcDirectory, "plugins"));
-            if (LoadLibrary(library) == IntPtr.Zero) throw new InvalidOperationException("Não foi possível carregar o runtime LibVLC instalado.");
-            _instance = libvlc_new(0, IntPtr.Zero);
-            if (_instance == IntPtr.Zero) throw new InvalidOperationException("LibVLC não inicializou.");
-            _player = libvlc_media_player_new(_instance);
-            if (_player == IntPtr.Zero) throw new InvalidOperationException("LibVLC não criou o player.");
-            libvlc_media_player_set_hwnd(_player, hwnd);
+            try
+            {
+                if (!SetDllDirectory(_vlcDirectory))
+                    throw new InvalidOperationException("O Windows não configurou a pasta de bibliotecas do VLC. Código: " + Marshal.GetLastWin32Error());
+                Environment.SetEnvironmentVariable("VLC_PLUGIN_PATH", Path.Combine(_vlcDirectory, "plugins"));
+                _vlcModule = LoadLibrary(library);
+                if (_vlcModule == IntPtr.Zero)
+                    throw new InvalidOperationException("Não foi possível carregar o runtime LibVLC instalado. Código: " + Marshal.GetLastWin32Error());
+                _instance = libvlc_new(0, IntPtr.Zero);
+                if (_instance == IntPtr.Zero) throw new InvalidOperationException("LibVLC não inicializou.");
+                _player = libvlc_media_player_new(_instance);
+                if (_player == IntPtr.Zero) throw new InvalidOperationException("LibVLC não criou o player.");
+                libvlc_media_player_set_hwnd(_player, hwnd);
+            }
+            catch
+            {
+                ReleaseAfterInitializationFailure();
+                throw;
+            }
+        }
+
+        private static void ReleaseAfterInitializationFailure()
+        {
+            try { if (_media != IntPtr.Zero) { libvlc_media_release(_media); _media = IntPtr.Zero; } } catch { }
+            try { if (_player != IntPtr.Zero) { libvlc_media_player_release(_player); _player = IntPtr.Zero; } } catch { }
+            try { if (_instance != IntPtr.Zero) { libvlc_release(_instance); _instance = IntPtr.Zero; } } catch { }
+            try { if (_vlcModule != IntPtr.Zero) { FreeLibrary(_vlcModule); _vlcModule = IntPtr.Zero; } } catch { }
+            try { SetDllDirectory(null); } catch { }
+            _vlcDirectory = null;
         }
 
         public static void Play(CatalogItem item, IntPtr hwnd)
