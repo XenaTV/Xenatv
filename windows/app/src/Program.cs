@@ -1422,6 +1422,7 @@ namespace XenaTV.Windows
                 _filterTimer.Stop(); _playerTimer.Stop();
                 _catalogRefreshVersion++;
                 CancelCatalogFilter();
+                if (_importCancellation != null) _importCancellation.Cancel();
                 LibVlcPlayer.Dispose();
             };
         }
