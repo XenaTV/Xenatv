@@ -2424,16 +2424,16 @@ namespace XenaTV.Windows
                     new CatalogItem { Name = "Episódio de outra fonte", Type = "Episode", Category = "Drama", SourceId = "source-b", ParentId = "series-a" },
                     new CatalogItem { Name = "Episódio de outra série", Type = "Episode", Category = "Comédia", SourceId = "source-a", ParentId = "series-b" }
                 };
-                Check(CatalogView.Filter(viewItems, "Series", "", "", CancellationToken.None).Count == 4,
-                    "filtro de Séries inclui séries e episódios", ref failures);
+                Check(CatalogView.Filter(viewItems, "Series", "", "", CancellationToken.None).Count == 1,
+                    "filtro de Séries mostra pastas e episódios sem agrupamento", ref failures);
                 Check(CatalogView.Filter(viewItems, "Series", "", "", CancellationToken.None, "source-a", "series-a").Count == 1,
                     "diretório de série filtra por fonte e identificador pai", ref failures);
                 Check(CatalogView.Categories(viewItems, "Series", CancellationToken.None, "source-a", "series-a").SequenceEqual(new[] { "Drama" }),
                     "categorias do diretório usam somente episódios da série aberta", ref failures);
                 Check(CatalogView.Filter(viewItems, "Movie", "Ação", "filme", CancellationToken.None).Count == 1,
                     "busca e categoria combinam sem misturar tipos", ref failures);
-                Check(CatalogView.Categories(viewItems, "Series", CancellationToken.None).SequenceEqual(new[] { "Comédia", "Drama" }),
-                    "categorias de Séries são únicas e ordenadas", ref failures);
+                Check(CatalogView.Categories(viewItems, "Series", CancellationToken.None).SequenceEqual(new[] { "Drama" }),
+                    "categorias de Séries correspondem às pastas de primeiro nível", ref failures);
                 Check(CatalogView.ResolveCategory(new[] { "Ação", "Drama" }, "Esportes") == "",
                     "troca de seção limpa categoria que não existe na nova área", ref failures);
                 Check(CatalogView.ResolveCategory(new[] { "AÇÃO", "Drama" }, "Ação") == "AÇÃO",
