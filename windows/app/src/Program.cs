@@ -327,7 +327,8 @@ namespace XenaTV.Windows
             if (path.Contains("/series/")) return "Episode";
             if (path.Contains("/live/")) return "Live";
 
-            if (HasAny(groupText, "série", "series", "serie", "seriado", "tv show", "tv shows"))
+            if (HasAny(groupText, "série", "series", "serie", "seriado", "tv show", "tv shows",
+                "anime", "animes", "dorama", "doramas", "novela", "novelas"))
                 return "Episode";
             if (HasAny(text, "filme", "filmes", "movie", "movies", "vod", "cinema", "longa-metragem")) return "Movie";
             if (HasAny(text, "ao vivo", "live", "canais", "channel", "tv", "esporte", "news")) return "Live";
@@ -1676,6 +1677,14 @@ namespace XenaTV.Windows
                 Check(routedItems.Count == 3 && routedItems[0].Type == "Movie" &&
                     routedItems[1].Type == "Episode" && routedItems[2].Type == "Live",
                     "M3U identifica VOD, séries e canais por rota mesmo sem extensão", ref failures);
+                List<CatalogItem> cultureItems = CatalogImport.ParseM3u(
+                    "#EXTM3U\\n" +
+                    "#EXTINF:-1 group-title=\\\"Animes\\\",Anime sem padrão S/E\\nhttps://example.test/catalog/item/501\\n" +
+                    "#EXTINF:-1 group-title=\\\"Doramas\\\",Dorama sem extensão\\nhttps://example.test/catalog/item/502\\n" +
+                    "#EXTINF:-1 group-title=\\\"Novelas\\\",Novela sem extensão\\nhttps://example.test/catalog/item/503",
+                    remoteM3u);
+                Check(cultureItems.Count == 3 && cultureItems.All(i => i.Type == "Episode"),
+                    "M3U reconhece grupos Animes, Doramas e Novelas como séries", ref failures);
                 Check(ThrowsInvalidData(() => CatalogImport.ParseM3u(
                     "#EXTM3U\n#EXTINF:-1 group-title=\"Canais\",Entrada Local\nfile:///C:/Windows/win.ini", remoteM3u)),
                     "M3U remoto rejeita esquema file://", ref failures);
