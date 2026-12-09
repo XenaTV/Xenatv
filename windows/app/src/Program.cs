@@ -445,10 +445,10 @@ namespace XenaTV.Windows
                     if (_skipLineFeed)
                     {
                         _skipLineFeed = false;
-                        if (value == '\\n') continue;
+                        if (value == '\n') continue;
                     }
-                    if (value == '\\r') { _skipLineFeed = true; return line.ToString(); }
-                    if (value == '\\n') return line.ToString();
+                    if (value == '\r') { _skipLineFeed = true; return line.ToString(); }
+                    if (value == '\n') return line.ToString();
                     if (line.Length >= _maxChars)
                         throw new InvalidDataException("A playlist contém uma linha maior que 1 MiB e foi interrompida por segurança.");
                     line.Append(value);
