@@ -51,7 +51,7 @@ O teste cobre parsing de M3U, fixtures JSON Xtream, identidade básica e round-t
 - O estado `Error` do LibVLC é detectado e registrado, mas a API integrada nesta versão não fornece um diagnóstico específico que diferencie autenticação HTTP, formato, codec e rede.
 - Não há benchmark de memória/latência com catálogo real de 250.000 itens; o limite é defensivo e os testes desta etapa usam fixtures pequenas.
 - A rede local do sandbox negou connect() com EACCES. M3U remoto e Xtream não tiveram uma chamada HTTP efetiva nesta etapa. Os testes de cabeçalho confirmam a configuração do `HttpWebRequest`, não a resposta de um servidor.
-- Reprodução real de vídeo IPTV e reprodução integrada visível na janela continuam pendentes; uma solicitação aceita pelo LibVLC não comprova que a mídia começou.
+- O smoke test local do LibVLC chegou ao estado `Playing` com WAV sintético silencioso. Reprodução real de vídeo IPTV, canais e renderização visível do vídeo na janela continuam pendentes.
 - Variantes M3U avançadas, faixas de áudio, legendas, reconexão, DRM, favoritos, histórico e exportação ainda não estão implementados.
 - Credenciais aparecem apenas no formulário de entrada e na memória durante uso; o armazenamento local é criptografado com DPAPI CurrentUser. Não há sincronização ou recuperação da credencial em outra conta Windows.
 - O instalador é um executável simples por usuário, sem assinatura digital ou entrada em “Aplicativos instalados”; o Windows pode exibir um aviso SmartScreen. Ele usa o mesmo requisito de .NET Framework 4.8 e VLC 64-bit do pacote portátil.
@@ -63,6 +63,7 @@ O teste cobre parsing de M3U, fixtures JSON Xtream, identidade básica e round-t
 - O smoke test do instalador executou sem interface, extraiu o pacote em pasta temporária e confirmou executável e atalho do Menu Iniciar. O instalador também concluiu o teste `--self-test-install` com código 0.
 - A comparação da configuração de cabeçalhos verificou User-Agent e Referer nos objetos de requisição; não foi feita requisição de rede.
 - O smoke test do executável abre a janela principal em um perfil temporário isolado. Não foram validadas interações por clique nem playback visual nesta etapa. Não foram usadas fontes privadas nem credenciais reais.
+- O teste de mídia chamou `LibVlcPlayer.Play` do aplicativo com WAV sintético silencioso em perfil temporário isolado; os estados observados foram `Opening`, `Opening`, `Playing`. Isso comprova início de reprodução local pelo wrapper nativo, não vídeo, áudio audível ou stream IPTV.
 
 Os testes usam somente fixtures locais e valores fictícios. Eles não comprovam funcionamento com servidor IPTV real.
 
