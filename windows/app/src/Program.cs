@@ -1091,7 +1091,7 @@ namespace XenaTV.Windows
                 if (item == null) continue;
                 string type = item.Type ?? "";
                 string category = item.Category ?? "";
-                bool inSection = section == "All" || type == section || (section == "Series" && type == "Episode");
+                bool inSection = section == "All" || type == section || (section == "Series" && type == "Episode" && String.IsNullOrEmpty(item.ParentId));
                 if (!String.IsNullOrEmpty(focusedSeriesId))
                     inSection = type == "Episode" && String.Equals(item.SourceId, focusedSeriesSourceId, StringComparison.Ordinal) &&
                         String.Equals(item.ParentId, focusedSeriesId, StringComparison.Ordinal);
