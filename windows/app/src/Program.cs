@@ -455,6 +455,8 @@ namespace XenaTV.Windows
                         Type = "Episode", Category = category, Url = url, ProviderId = id, ParentId = seriesId,
                         Season = seasonNumber, Episode = episodeNumber, UserAgent = source.UserAgent, Referer = source.Referer
                     });
+                    if (result.Count > MaxItems)
+                        throw new InvalidDataException("A série excede o limite de 1.000.000 de episódios.");
                 }
             }
             return result;
