@@ -1954,10 +1954,18 @@ namespace XenaTV.Windows
                     if (IsDisposed) return;
                     if (episodes.Count == 0) throw new InvalidDataException("O provedor não retornou episódios para esta série.");
                     AppState candidate = CatalogMerge.ReplaceEpisodes(_state, item.SourceId, item.ProviderId, episodes);
+                    episodeToken.ThrowIfCancellationRequested();
                     await Task.Run(() => AppStore.Save(candidate));
-                    if (IsDisposed || episodeToken.IsCancellationRequested) return;
+                    if (IsDisposed) return;
+                    // Once persistence starts it must be reflected in memory even if navigation changes.
                     _state = candidate;
-                    _section = "Series"; _sectionTitle.Text = "SÉRIES · " + item.Name;
+                    if (episodeToken.IsCancellationRequested || _section != "Series")
+                    {
+                        RefreshCatalogAsync(true);
+                        _status.Text = episodes.Count.ToString("N0") + " episódios salvos. A navegação atual foi mantida.";
+                        return;
+                    }
+                    _sectionTitle.Text = "SÉRIES · " + item.Name;
                     UpdateNavigationSelection();
                     _focusedSeriesSourceId = item.SourceId;
                     _focusedSeriesId = item.ProviderId;
