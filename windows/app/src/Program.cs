@@ -267,33 +267,50 @@ namespace XenaTV.Windows
 
         public static List<CatalogItem> Import(Source source)
         {
+            return Import(source, CancellationToken.None, null);
+        }
+
+        public static List<CatalogItem> Import(Source source, CancellationToken cancellationToken, Action<int> progress)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             if (source.Kind == "M3U_FILE")
             {
                 using (StreamReader reader = new StreamReader(source.Address, Encoding.UTF8, true))
-                    return ParseM3u(reader, source);
+                    return ParseM3u(reader, source, cancellationToken, progress);
             }
             if (source.Kind == "M3U_URL")
             {
                 RequireHttpUri(source.Address, "A URL da playlist remota");
-                return GetM3uItems(source.Address, source);
+                return GetM3uItems(source.Address, source, cancellationToken, progress);
             }
-            if (source.Kind == "XTREAM") return ImportXtream(source);
+            if (source.Kind == "XTREAM") return ImportXtream(source, cancellationToken, progress);
             throw new InvalidOperationException("Tipo de fonte não suportado.");
         }
 
         public static List<CatalogItem> ParseM3u(string text, Source source)
         {
+            return ParseM3u(text, source, CancellationToken.None, null);
+        }
+
+        public static List<CatalogItem> ParseM3u(string text, Source source, CancellationToken cancellationToken, Action<int> progress)
+        {
             using (StringReader reader = new StringReader(text ?? ""))
-                return ParseM3u(reader, source);
+                return ParseM3u(reader, source, cancellationToken, progress);
         }
 
         private static List<CatalogItem> ParseM3u(TextReader reader, Source source)
+        {
+            return ParseM3u(reader, source, CancellationToken.None, null);
+        }
+
+        private static List<CatalogItem> ParseM3u(TextReader reader, Source source, CancellationToken cancellationToken, Action<int> progress)
         {
             List<CatalogItem> items = new List<CatalogItem>();
             string name = null, group = "", tvgId = "", logo = "", userAgent = source.UserAgent, referer = source.Referer;
             string raw;
             while ((raw = reader.ReadLine()) != null)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 string line = raw.Trim();
                 if (line.StartsWith("#EXTINF", StringComparison.OrdinalIgnoreCase))
                 {
@@ -335,8 +352,11 @@ namespace XenaTV.Windows
                     });
                     name = null;
                     if (items.Count > MaxItems) throw new InvalidDataException("A playlist excede o limite de 1.000.000 de itens.");
+                    if (progress != null && items.Count % 5000 == 0) progress(items.Count);
                 }
             }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (progress != null) progress(items.Count);
             return items;
         }
 
@@ -439,21 +459,21 @@ namespace XenaTV.Windows
             throw new InvalidDataException("A origem da playlist não permite resolver endereços de mídia.");
         }
 
-        private static List<CatalogItem> ImportXtream(Source source)
+        private static List<CatalogItem> ImportXtream(Source source, CancellationToken cancellationToken, Action<int> progress)
         {
-            object auth = GetJson(BuildApiUri(source, null), source);
+            object auth = GetJson(BuildApiUri(source, null), source, cancellationToken);
             IDictionary<string, object> root = AsDictionary(auth);
             IDictionary<string, object> userInfo = AsDictionary(Get(root, "user_info"));
             object authFlag = Get(userInfo, "auth");
             if (authFlag != null && Convert.ToString(authFlag) == "0") throw new InvalidOperationException("Autenticação recusada.");
 
-            IDictionary<string, string> liveCategories = CategoryMap(GetJson(BuildApiUri(source, "get_live_categories"), source));
-            IDictionary<string, string> vodCategories = CategoryMap(GetJson(BuildApiUri(source, "get_vod_categories"), source));
-            IDictionary<string, string> seriesCategories = CategoryMap(GetJson(BuildApiUri(source, "get_series_categories"), source));
+            IDictionary<string, string> liveCategories = CategoryMap(GetJson(BuildApiUri(source, "get_live_categories"), source, cancellationToken));
+            IDictionary<string, string> vodCategories = CategoryMap(GetJson(BuildApiUri(source, "get_vod_categories"), source, cancellationToken));
+            IDictionary<string, string> seriesCategories = CategoryMap(GetJson(BuildApiUri(source, "get_series_categories"), source, cancellationToken));
             List<CatalogItem> result = new List<CatalogItem>();
-            AppendXtreamRows(result, source, GetJson(BuildApiUri(source, "get_live_streams"), source), liveCategories, "Live", "live");
-            AppendXtreamRows(result, source, GetJson(BuildApiUri(source, "get_vod_streams"), source), vodCategories, "Movie", "movie");
-            AppendXtreamRows(result, source, GetJson(BuildApiUri(source, "get_series"), source), seriesCategories, "Series", "series");
+            AppendXtreamRows(result, source, GetJson(BuildApiUri(source, "get_live_streams"), source, cancellationToken), liveCategories, "Live", "live", cancellationToken, progress);
+            AppendXtreamRows(result, source, GetJson(BuildApiUri(source, "get_vod_streams"), source, cancellationToken), vodCategories, "Movie", "movie", cancellationToken, progress);
+            AppendXtreamRows(result, source, GetJson(BuildApiUri(source, "get_series"), source, cancellationToken), seriesCategories, "Series", "series", cancellationToken, progress);
             if (result.Count > MaxItems) throw new InvalidDataException("O catálogo excede o limite de 1.000.000 de itens.");
             return result;
         }
@@ -513,10 +533,12 @@ namespace XenaTV.Windows
             return result;
         }
 
-        private static void AppendXtreamRows(List<CatalogItem> output, Source source, object payload, IDictionary<string, string> categories, string type, string path)
+        private static void AppendXtreamRows(List<CatalogItem> output, Source source, object payload, IDictionary<string, string> categories, string type, string path,
+            CancellationToken cancellationToken = default(CancellationToken), Action<int> progress = null)
         {
             foreach (object row in Rows(payload))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 IDictionary<string, object> data = AsDictionary(row);
                 string providerId = Value(Get(data, type == "Series" ? "series_id" : "stream_id"), "");
                 if (String.IsNullOrWhiteSpace(providerId)) continue;
@@ -533,7 +555,9 @@ namespace XenaTV.Windows
                     ProviderId = providerId, UserAgent = source.UserAgent, Referer = source.Referer
                 });
                 if (output.Count > MaxItems) throw new InvalidDataException("O catálogo excede o limite de 1.000.000 de itens.");
+                if (progress != null && output.Count % 5000 == 0) progress(output.Count);
             }
+            if (progress != null) progress(output.Count);
         }
 
         private static IDictionary<string, string> CategoryMap(object payload)
@@ -583,19 +607,22 @@ namespace XenaTV.Windows
             return new UriBuilder(input) { Path = path, Query = "", Fragment = "" }.Uri;
         }
 
-        private static List<CatalogItem> GetM3uItems(string url, Source source)
+        private static List<CatalogItem> GetM3uItems(string url, Source source, CancellationToken cancellationToken, Action<int> progress)
         {
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 HttpWebRequest request = CreateRequest(url, source);
+                using (CancellationTokenRegistration registration = cancellationToken.Register(request.Abort))
                 using (WebResponse response = request.GetResponse())
                 using (Stream stream = response.GetResponseStream())
                 using (Stream limited = new LimitedReadStream(stream, MaxM3uResponseBytes))
                 using (StreamReader reader = new StreamReader(limited, Encoding.UTF8, true))
-                    return ParseM3u(reader, source);
+                    return ParseM3u(reader, source, cancellationToken, progress);
             }
             catch (WebException ex)
             {
+                if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
                 HttpWebResponse response = ex.Response as HttpWebResponse;
                 throw new CatalogRequestException("Playlist M3U", response == null ? (HttpStatusCode?)null : response.StatusCode, ex);
             }
@@ -633,7 +660,7 @@ namespace XenaTV.Windows
             public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
         }
 
-        private static object GetJson(Uri url, Source source)
+        private static object GetJson(Uri url, Source source, CancellationToken cancellationToken = default(CancellationToken))
         {
             string operation = "Xtream player_api.php";
             Match action = Regex.Match(url.Query ?? "", @"(?:\?|&)action=([^&]*)", RegexOptions.IgnoreCase);
@@ -646,14 +673,20 @@ namespace XenaTV.Windows
             }
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 HttpWebRequest request = CreateRequest(url.ToString(), source);
+                using (CancellationTokenRegistration registration = cancellationToken.Register(request.Abort))
                 using (WebResponse response = request.GetResponse())
                 using (Stream stream = response.GetResponseStream())
                 using (MemoryStream buffer = ReadLimited(stream, MaxResponseBytes))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
                     return Json().DeserializeObject(Encoding.UTF8.GetString(buffer.GetBuffer(), 0, checked((int)buffer.Length)));
+                }
             }
             catch (WebException ex)
             {
+                if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
                 HttpWebResponse response = ex.Response as HttpWebResponse;
                 throw new CatalogRequestException(operation, response == null ? (HttpStatusCode?)null : response.StatusCode, ex);
             }
@@ -1242,6 +1275,8 @@ namespace XenaTV.Windows
         private readonly Timer _filterTimer = new Timer();
         private readonly Timer _playerTimer = new Timer();
         private readonly List<Button> _importButtons = new List<Button>();
+        private Button _cancelImportButton;
+        private CancellationTokenSource _importCancellation;
         private readonly Dictionary<string, Button> _sectionButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
         private List<CatalogItem> _visible = new List<CatalogItem>();
         private CancellationTokenSource _catalogFilterCancellation;
@@ -1327,7 +1362,9 @@ namespace XenaTV.Windows
             Button addFile = StyledButton("+ M3U ARQUIVO", false); addFile.Width = 125; addFile.Click += async delegate { await AddM3uFileAsync(); }; _importButtons.Add(addFile);
             Button addUrl = StyledButton("+ M3U URL", false); addUrl.Width = 105; addUrl.Click += async delegate { await AddM3uUrlAsync(); }; _importButtons.Add(addUrl);
             Button addXtream = StyledButton("+ XTREAM", true); addXtream.Width = 105; addXtream.Click += async delegate { await AddXtreamAsync(); }; _importButtons.Add(addXtream);
-            toolbar.Controls.Add(_sectionTitle); toolbar.Controls.Add(_search); toolbar.Controls.Add(_category); toolbar.Controls.Add(addFile); toolbar.Controls.Add(addUrl); toolbar.Controls.Add(addXtream);
+            _cancelImportButton = StyledButton("CANCELAR", false); _cancelImportButton.Width = 95; _cancelImportButton.Enabled = false;
+            _cancelImportButton.Click += delegate { if (_importCancellation != null) _importCancellation.Cancel(); };
+            toolbar.Controls.Add(_sectionTitle); toolbar.Controls.Add(_search); toolbar.Controls.Add(_category); toolbar.Controls.Add(addFile); toolbar.Controls.Add(addUrl); toolbar.Controls.Add(addXtream); toolbar.Controls.Add(_cancelImportButton);
             content.Controls.Add(toolbar, 0, 0);
 
             Panel hero = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(20, 16, 31), Margin = new Padding(0, 0, 0, 8), Padding = new Padding(18, 14, 18, 14) };
@@ -1538,13 +1575,16 @@ namespace XenaTV.Windows
 
         private async Task ImportSourceAsync(Source incoming)
         {
+            if (_importCancellation != null) return;
+            _importCancellation = new CancellationTokenSource();
+            CancellationToken importToken = _importCancellation.Token;
             SetImportControls(false);
             _status.Text = "Importando em segundo plano… a interface continua disponível.";
             try
             {
                 Source prior = _state.Sources.FirstOrDefault(s => SourceIdentity.Same(s, incoming));
                 if (prior != null) incoming.Id = prior.Id;
-                List<CatalogItem> imported = await Task.Run(() => CatalogImport.Import(incoming));
+                List<CatalogItem> imported = await Task.Run(() => CatalogImport.Import(incoming, importToken, ReportImportProgress));
                 if (imported.Count == 0) throw new InvalidDataException("A fonte não retornou itens importáveis.");
                 AppState candidate = new AppState();
                 candidate.Sources = _state.Sources.Where(s => s.Id != incoming.Id).ToList();
@@ -1556,6 +1596,10 @@ namespace XenaTV.Windows
                 RefreshCatalogAsync(true);
                 _status.Text = "Importação concluída: " + imported.Count.ToString("N0") + " itens. Catálogo salvo de forma protegida.";
             }
+            catch (OperationCanceledException)
+            {
+                _status.Text = "Importação cancelada. O catálogo anterior foi preservado.";
+            }
             catch (Exception ex)
             {
                 string logPath = AppDiagnostics.Write("import", ex, incoming);
@@ -1565,7 +1609,24 @@ namespace XenaTV.Windows
                 MessageBox.Show(this, "A importação falhou: " + detail + "\nO catálogo anterior foi preservado." + logNotice,
                     "XenaTV · Importação", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
-            finally { SetImportControls(true); }
+            finally
+            {
+                if (_importCancellation != null) { _importCancellation.Dispose(); _importCancellation = null; }
+                SetImportControls(true);
+            }
+        }
+
+        private void ReportImportProgress(int count)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try
+            {
+                BeginInvoke(new Action(delegate {
+                    if (_importCancellation != null && !_importCancellation.IsCancellationRequested)
+                        _status.Text = "Importando em segundo plano… " + count.ToString("N0") + " itens processados. Você pode cancelar.";
+                }));
+            }
+            catch { }
         }
 
         private async Task ReclassifyItemAsync(CatalogItem item, string newType)
@@ -1594,6 +1655,7 @@ namespace XenaTV.Windows
         private void SetImportControls(bool enabled)
         {
             foreach (Button button in _importButtons) button.Enabled = enabled;
+            if (_cancelImportButton != null) _cancelImportButton.Enabled = !enabled && _importCancellation != null;
             UseWaitCursor = !enabled;
         }
 
@@ -1813,6 +1875,17 @@ namespace XenaTV.Windows
                 Check(items.Any(i => i.Type == "Live"), "classificação de TV ao vivo", ref failures);
                 Check(items.Any(i => i.Type == "Movie"), "classificação de filme", ref failures);
                 Check(items.Any(i => i.Type == "Episode"), "classificação de episódio", ref failures);
+                int reportedProgress = -1;
+                List<CatalogItem> progressItems = CatalogImport.ParseM3u(m3u, source, CancellationToken.None, count => reportedProgress = count);
+                Check(progressItems.Count == 3 && reportedProgress == 3, "parser M3U informa contagem final do progresso", ref failures);
+                bool importCancellationObserved = false;
+                using (CancellationTokenSource cancelledImport = new CancellationTokenSource())
+                {
+                    cancelledImport.Cancel();
+                    try { CatalogImport.ParseM3u(m3u, source, cancelledImport.Token, null); }
+                    catch (OperationCanceledException) { importCancellationObserved = true; }
+                }
+                Check(importCancellationObserved, "parser M3U interrompe imediatamente quando cancelado", ref failures);
                 Check(items.Select(i => i.Id).Distinct().Count() == items.Count, "identidade sem colisão nesta fixture", ref failures);
                 List<CatalogItem> quotedCommaItems = CatalogImport.ParseM3u(
                     "#EXTM3U\n#EXTINF:-1 tvg-name=\"Título, Original\" group-title=\"Filmes, Drama\",Nome exibido\nhttps://example.test/movie/quoted/1.mp4",
