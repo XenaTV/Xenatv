@@ -2026,6 +2026,26 @@ namespace XenaTV.Windows
                     "M3U encontra separador EXTINF fora de atributos entre aspas", ref failures);
                 Check(items.All(i => i.Url.Contains("xenatv-poc.wav")), "resolução de caminho local relativo", ref failures);
                 Source remoteM3u = new Source { Id = "remote-fixture", Kind = "M3U_URL", Address = "https://example.test/playlists/library.m3u?token=fixture-token" };
+                StringBuilder progressPlaylist = new StringBuilder("#EXTM3U\\n");
+                for (int i = 0; i < 5001; i++)
+                    progressPlaylist.Append("#EXTINF:-1 group-title=\\\"Filmes\\\",Filme ").Append(i)
+                        .Append("\\nhttps://example.test/movie/user/pass/").Append(i).Append(".mp4\\n");
+                List<int> progressMarks = new List<int>();
+                List<CatalogItem> progressCatalog = CatalogImport.ParseM3u(progressPlaylist.ToString(), remoteM3u,
+                    CancellationToken.None, count => progressMarks.Add(count));
+                Check(progressCatalog.Count == 5001 && progressMarks.Contains(5000) && progressMarks.Last() == 5001,
+                    "importação M3U informa progresso em lotes e contagem final", ref failures);
+                bool midImportCancellationObserved = false;
+                using (CancellationTokenSource cancelAtBatch = new CancellationTokenSource())
+                {
+                    try
+                    {
+                        CatalogImport.ParseM3u(progressPlaylist.ToString(), remoteM3u, cancelAtBatch.Token,
+                            count => { if (count >= 5000) cancelAtBatch.Cancel(); });
+                    }
+                    catch (OperationCanceledException) { midImportCancellationObserved = true; }
+                }
+                Check(midImportCancellationObserved, "importação M3U interrompe após cancelamento durante parsing", ref failures);
                 List<CatalogItem> remoteItems = CatalogImport.ParseM3u(
                     "#EXTM3U\n#EXTINF:-1 group-title=\"Canais\",Canal Remoto\n../streams/live.m3u8?token=fixture-token", remoteM3u);
                 Check(remoteItems.Count == 1 && remoteItems[0].Url == "https://example.test/streams/live.m3u8?token=fixture-token",
