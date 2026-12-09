@@ -1,8 +1,0 @@
-{
-  "info": { "category_name": "Séries de Teste" },
-  "episodes": {
-    "1": [
-      { "id": 401, "episode_num": 1, "title": "Episódio Sintético", "container_extension": "mp4" }
-    ]
-  }
-}

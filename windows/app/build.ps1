@@ -5,6 +5,21 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $dist = Join-Path $appRoot 'dist'
 
+# Remove previous outputs first: a failed compile must not leave stale packages.
+$releaseDir = Join-Path $appRoot '..\\releases'
+$generated = @(
+    $dist,
+    (Join-Path $appRoot 'build'),
+    (Join-Path $appRoot 'XenaTV-Windows-0.1-portable.zip'),
+    (Join-Path $releaseDir 'XenaTV-Windows-0.1-portable.zip'),
+    (Join-Path $releaseDir 'XenaTV-Windows-0.1-Setup.exe')
+)
+foreach ($path in $generated) {
+    if (Test-Path -LiteralPath $path) {
+        Remove-Item -LiteralPath $path -Recurse -Force
+    }
+}
+
 if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) {
     throw 'O compilador C# do .NET Framework 64-bit não foi encontrado. Nenhuma dependência foi instalada.'
 }
