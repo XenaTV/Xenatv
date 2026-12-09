@@ -1720,10 +1720,11 @@ namespace XenaTV.Windows
             }
             catch (OperationCanceledException)
             {
-                _status.Text = "Importação cancelada. O catálogo anterior foi preservado.";
+                if (!IsDisposed) _status.Text = "Importação cancelada. O catálogo anterior foi preservado.";
             }
             catch (Exception ex)
             {
+                if (IsDisposed) return;
                 string logPath = AppDiagnostics.Write("import", ex, incoming);
                 string detail = AppDiagnostics.SafeSummary(ex, incoming);
                 _status.Text = "Importação não concluída: " + detail + " Catálogo anterior preservado.";
@@ -1734,7 +1735,7 @@ namespace XenaTV.Windows
             finally
             {
                 if (_importCancellation != null) { _importCancellation.Dispose(); _importCancellation = null; }
-                SetImportControls(true);
+                if (!IsDisposed) SetImportControls(true);
             }
         }
 
@@ -1759,12 +1760,14 @@ namespace XenaTV.Windows
             {
                 AppState candidate = CatalogReclassification.ChangeType(_state, item, newType);
                 await Task.Run(() => AppStore.Save(candidate));
+                if (IsDisposed) return;
                 _state = candidate;
                 RefreshCatalogAsync(true);
                 _status.Text = "Classificação salva: " + item.Name + " → " + DisplayType(newType) + ".";
             }
             catch (Exception ex)
             {
+                if (IsDisposed) return;
                 Source source = _state.Sources.FirstOrDefault(s => s.Id == item.SourceId);
                 string logPath = AppDiagnostics.Write("catalog-reclassify", ex, source, item);
                 string detail = AppDiagnostics.SafeSummary(ex, source, item);
