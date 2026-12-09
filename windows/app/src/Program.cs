@@ -368,6 +368,7 @@ namespace XenaTV.Windows
         private const int MaxItems = 1000000;
         private const int MaxResponseBytes = 100 * 1024 * 1024;
         private const int MaxM3uResponseBytes = 512 * 1024 * 1024;
+        private const int MaxM3uLineChars = 1024 * 1024;
         private static readonly Regex Attribute = new Regex(@"([\w-]+)=""([^""]*)""", RegexOptions.Compiled);
         private static readonly Regex EpisodePattern = new Regex(@"(?:^|[^A-Z0-9])(?:S(\d{1,2})E(\d{1,3})|(\d{1,2})x(\d{1,3}))(?:[^0-9]|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
@@ -409,12 +410,57 @@ namespace XenaTV.Windows
             return ParseM3u(reader, source, CancellationToken.None, null);
         }
 
+        private sealed class BoundedLineReader
+        {
+            private readonly TextReader _reader;
+            private readonly int _maxChars;
+            private readonly char[] _buffer = new char[4096];
+            private int _position;
+            private int _length;
+            private bool _skipLineFeed;
+
+            public BoundedLineReader(TextReader reader, int maxChars)
+            {
+                if (reader == null) throw new ArgumentNullException("reader");
+                if (maxChars <= 0) throw new ArgumentOutOfRangeException("maxChars");
+                _reader = reader;
+                _maxChars = maxChars;
+            }
+
+            public string ReadLine()
+            {
+                StringBuilder line = new StringBuilder();
+                while (true)
+                {
+                    if (_position >= _length)
+                    {
+                        _length = _reader.Read(_buffer, 0, _buffer.Length);
+                        _position = 0;
+                        if (_length == 0) return line.Length == 0 ? null : line.ToString();
+                    }
+
+                    char value = _buffer[_position++];
+                    if (_skipLineFeed)
+                    {
+                        _skipLineFeed = false;
+                        if (value == '\\n') continue;
+                    }
+                    if (value == '\\r') { _skipLineFeed = true; return line.ToString(); }
+                    if (value == '\\n') return line.ToString();
+                    if (line.Length >= _maxChars)
+                        throw new InvalidDataException("A playlist contém uma linha maior que 1 MiB e foi interrompida por segurança.");
+                    line.Append(value);
+                }
+            }
+        }
+
         private static List<CatalogItem> ParseM3u(TextReader reader, Source source, CancellationToken cancellationToken, Action<int> progress)
         {
             List<CatalogItem> items = new List<CatalogItem>();
+            BoundedLineReader boundedReader = new BoundedLineReader(reader, MaxM3uLineChars);
             string name = null, group = "", tvgId = "", logo = "", userAgent = source.UserAgent, referer = source.Referer;
             string raw;
-            while ((raw = reader.ReadLine()) != null)
+            while ((raw = boundedReader.ReadLine()) != null)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 string line = raw.Trim();
@@ -2095,6 +2141,18 @@ namespace XenaTV.Windows
                 Check(items.Select(i => i.Id).Distinct().Count() == items.Count, "identidade sem colisão nesta fixture", ref failures);
                 Check(CatalogImport.VerifyLimitedReadStreamContract(),
                     "stream limitado respeita leitura zero, limite e descarte do stream interno", ref failures);
+                bool oversizedM3uLineRejected = false;
+                try
+                {
+                    string oversizedLine = "#EXTINF:-1," + new string('X', 1024 * 1024 + 1);
+                    CatalogImport.ParseM3u(oversizedLine, new Source { Id = "oversized-line", Kind = "M3U_URL", Address = "https://example.test/list.m3u" });
+                }
+                catch (InvalidDataException) { oversizedM3uLineRejected = true; }
+                Check(oversizedM3uLineRejected, "parser M3U limita linhas individuais a 1 MiB", ref failures);
+                List<CatalogItem> crlfItems = CatalogImport.ParseM3u(
+                    "#EXTM3U\\r\\n#EXTINF:-1 group-title=\\\"Filmes\\\",CRLF\\r\\nhttps://example.test/movie/crlf.mp4\\r\\n",
+                    new Source { Id = "crlf-fixture", Kind = "M3U_URL", Address = "https://example.test/list.m3u" });
+                Check(crlfItems.Count == 1 && crlfItems[0].Name == "CRLF", "parser M3U preserva linhas Windows CRLF", ref failures);
                 List<CatalogItem> quotedCommaItems = CatalogImport.ParseM3u(
                     "#EXTM3U\n#EXTINF:-1 tvg-name=\"Título, Original\" group-title=\"Filmes, Drama\",Nome exibido\nhttps://example.test/movie/quoted/1.mp4",
                     new Source { Id = "quoted-comma", Kind = "M3U_URL", Address = "https://example.test/list.m3u" });
