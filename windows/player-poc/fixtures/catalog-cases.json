@@ -1,0 +1,10 @@
+{
+  "purpose": "Synthetic classification and identity cases for the future connector harness; not a real provider response.",
+  "cases": [
+    { "id": "m3u-live", "inputKind": "M3U", "expectedKind": "live", "name": "Local test channel", "groupTitle": "PoC", "tvgId": "fixture.live.1", "url": "http://127.0.0.1:4178/fixtures/xenatv-poc.wav" },
+    { "id": "m3u-vod-extensionless", "inputKind": "M3U", "expectedKind": "unknown-until-explicit-metadata", "name": "Synthetic title", "groupTitle": "VOD", "tvgId": "fixture.vod.1", "url": "http://127.0.0.1:4178/vod/opaque-id" },
+    { "id": "xtream-movie", "inputKind": "Xtream", "expectedKind": "movie", "providerCategoryId": "cat-10", "providerCategoryName": "General", "streamId": "movie-7", "url": "http://127.0.0.1:4178/movie/fixture" },
+    { "id": "xtream-series", "inputKind": "Xtream", "expectedKind": "series", "providerCategoryId": "cat-20", "providerCategoryName": "General", "seriesId": "series-4", "episodeId": "episode-2" },
+    { "id": "identity-same-title", "inputKind": "synthetic-merge", "expectedKind": "distinct-source-items", "name": "Same title", "sourceIds": ["source-A", "source-B"], "tvgIds": ["id-A", "id-B"] }
+  ]
+}
