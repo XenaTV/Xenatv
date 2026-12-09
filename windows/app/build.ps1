@@ -6,7 +6,7 @@ $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $dist = Join-Path $appRoot 'dist'
 
 # Remove previous outputs first: a failed compile must not leave stale packages.
-$releaseDir = Join-Path $appRoot '..\\releases'
+$releaseDir = Join-Path $appRoot '..\releases'
 $generated = @(
     $dist,
     (Join-Path $appRoot 'build'),
@@ -50,7 +50,6 @@ Copy-Item -LiteralPath (Join-Path $appRoot 'assets\xenatv-cosmic-banner.jpg') -D
 Copy-Item -LiteralPath (Join-Path $appRoot 'assets\xenatv-mark.png') -Destination $distAssets -Force
 
 $portableName = 'XenaTV-Windows-0.1-portable.zip'
-$releaseDir = Join-Path $appRoot '..\releases'
 New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
 $portable = Join-Path $appRoot $portableName
 Compress-Archive -Path (Join-Path $dist '*') -DestinationPath $portable -CompressionLevel Optimal -Force
