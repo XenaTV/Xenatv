@@ -225,7 +225,7 @@ namespace XenaTV.Windows
         private const int MaxResponseBytes = 100 * 1024 * 1024;
         private const int MaxM3uResponseBytes = 512 * 1024 * 1024;
         private static readonly Regex Attribute = new Regex(@"([\w-]+)=""([^""]*)""", RegexOptions.Compiled);
-        private static readonly Regex EpisodePattern = new Regex(@"(?:^|[^A-Z0-9])S(\d{1,2})E(\d{1,3})(?:[^0-9]|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex EpisodePattern = new Regex(@"(?:^|[^A-Z0-9])(?:S(\d{1,2})E(\d{1,3})|(\d{1,2})x(\d{1,3}))(?:[^0-9]|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         public static List<CatalogItem> Import(Source source)
         {
@@ -323,7 +323,7 @@ namespace XenaTV.Windows
 
             // Alguns provedores usam URLs sem extensão e nomes de grupos genéricos.
             // Os segmentos da rota são uma pista mais confiável nesses casos.
-            if (path.Contains("/movie/") || path.Contains("/movies/")) return "Movie";
+            if (path.Contains("/movie/") || path.Contains("/movies/") || path.Contains("/vod/")) return "Movie";
             if (path.Contains("/series/")) return "Episode";
             if (path.Contains("/live/")) return "Live";
 
