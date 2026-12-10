@@ -2018,6 +2018,15 @@ namespace XenaTV.Windows
         private TableLayoutPanel _playerLayout;
         private TableLayoutPanel _contentLayout;
         private Panel _heroPanel;
+        private TableLayoutPanel _homeHost;
+        private Panel _homeHeroPanel;
+        private Label _homeHeroTitle;
+        private Label _homeHeroSubtitle;
+        private FlowLayoutPanel _homeEpisodeList;
+        private Label _homeResumeText;
+        private CatalogCardGrid _homeRecommendations = new CatalogCardGrid();
+        private CatalogItem _homeFeaturedItem;
+        private Image _homeBannerImage;
         private TableLayoutPanel _guideHost;
         private TableLayoutPanel _guidePreviewLayout;
         private FlowLayoutPanel _guideCategoryList;
@@ -2060,7 +2069,7 @@ namespace XenaTV.Windows
         private CatalogItem _playingItem;
         private string _focusedSeriesSourceId;
         private string _focusedSeriesId;
-        private string _section = "Live";
+        private string _section = "Home";
         private bool _updatingCategories;
 
         public MainForm()
@@ -2118,6 +2127,7 @@ namespace XenaTV.Windows
 
             Panel sidebar = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(15, 13, 23), Padding = new Padding(14, 22, 12, 12) };
             FlowLayoutPanel nav = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, Height = 380 };
+            AddNav(nav, "⌂   INÍCIO", "Home");
             AddNav(nav, "◉   TV AO VIVO", "Live");
             AddNav(nav, "▣   FILMES", "Movie");
             AddNav(nav, "▤   SÉRIES", "Series");
@@ -2140,7 +2150,7 @@ namespace XenaTV.Windows
             body.Controls.Add(content, 1, 0);
 
             FlowLayoutPanel toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 5, 0, 4) };
-            _sectionTitle.Text = "TV AO VIVO"; _sectionTitle.Width = 160; _sectionTitle.Height = 38; _sectionTitle.TextAlign = ContentAlignment.MiddleLeft;
+            _sectionTitle.Text = "INÍCIO"; _sectionTitle.Width = 160; _sectionTitle.Height = 38; _sectionTitle.TextAlign = ContentAlignment.MiddleLeft;
             _sectionTitle.Font = new Font("Segoe UI Semibold", 16F, FontStyle.Bold); _sectionTitle.ForeColor = Color.FromArgb(235, 229, 245);
             _search.Width = 230; _search.Height = 36; _search.Font = Font; _search.BackColor = Color.FromArgb(22, 19, 31); _search.ForeColor = ForeColor; _search.BorderStyle = BorderStyle.FixedSingle; _search.PlaceholderTextCompat("Pesquisar catálogo...");
             _search.TextChanged += delegate { _filterTimer.Stop(); _filterTimer.Start(); };
@@ -2195,6 +2205,7 @@ namespace XenaTV.Windows
             Button stop = StyledButton("PARAR", false); stop.Width = 82; stop.Click += delegate {
                 LibVlcPlayer.Stop();
                 _playingItem = null;
+                RefreshHomeDashboard();
                 _playerErrorReported = false;
                 _playerStatus.Text = "Reprodução parada";
                 _playPauseButton.Text = "▶ / ⏸";
@@ -2213,6 +2224,11 @@ namespace XenaTV.Windows
             content.Controls.Add(_guideHost, 0, 2);
             content.SetRowSpan(_guideHost, 2);
             _guideHost.Visible = false;
+
+            _homeHost = BuildHomeDashboard();
+            content.Controls.Add(_homeHost, 0, 1);
+            content.SetRowSpan(_homeHost, 3);
+            _homeHost.Visible = false;
             Load += delegate {
                 try { LibVlcPlayer.Initialize(_video.Handle); _playerStatus.Text = "LibVLC nativo disponível"; }
                 catch (Exception ex)
@@ -2232,6 +2248,7 @@ namespace XenaTV.Windows
                 if (_importCancellation != null) _importCancellation.Cancel();
                 CancelEpisodeLoad();
                 if (_guideImages != null) _guideImages.Dispose();
+                if (_homeBannerImage != null) _homeBannerImage.Dispose();
                 LibVlcPlayer.Dispose();
             };
         }
@@ -2340,6 +2357,257 @@ namespace XenaTV.Windows
         }
 
 
+        private TableLayoutPanel BuildHomeDashboard()
+        {
+            TableLayoutPanel home = new TableLayoutPanel {
+                Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
+                BackColor = Color.FromArgb(9, 8, 18), Padding = new Padding(0, 0, 0, 0)
+            };
+            home.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 31F));
+            home.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 69F));
+
+            TableLayoutPanel left = new TableLayoutPanel {
+                Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
+                BackColor = Color.FromArgb(14, 12, 22), Padding = new Padding(10, 7, 12, 7)
+            };
+            left.RowStyles.Add(new RowStyle(SizeType.Percent, 53F));
+            left.RowStyles.Add(new RowStyle(SizeType.Percent, 47F));
+            home.Controls.Add(left, 0, 0);
+
+            Panel episodesPanel = new Panel {
+                Dock = DockStyle.Fill, BackColor = Color.FromArgb(18, 16, 28),
+                Padding = new Padding(12, 9, 12, 8), Margin = new Padding(0, 0, 0, 8)
+            };
+            Label episodesHeading = new Label {
+                Text = "NOVOS EPISÓDIOS", Dock = DockStyle.Top, Height = 32,
+                ForeColor = Color.FromArgb(187, 170, 220),
+                Font = new Font("Segoe UI Semibold", 9F, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            _homeEpisodeList = new FlowLayoutPanel {
+                Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
+                WrapContents = false, AutoScroll = true, BackColor = Color.Transparent,
+                Padding = new Padding(0, 4, 0, 2)
+            };
+            episodesPanel.Controls.Add(_homeEpisodeList);
+            episodesPanel.Controls.Add(episodesHeading);
+            left.Controls.Add(episodesPanel, 0, 0);
+
+            Panel resumePanel = new Panel {
+                Dock = DockStyle.Fill, BackColor = Color.FromArgb(18, 16, 28),
+                Padding = new Padding(12, 9, 12, 8), Margin = new Padding(0, 5, 0, 0)
+            };
+            Label resumeHeading = new Label {
+                Text = "CONTINUAR ASSISTINDO", Dock = DockStyle.Top, Height = 32,
+                ForeColor = Color.FromArgb(187, 170, 220),
+                Font = new Font("Segoe UI Semibold", 9F, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            _homeResumeText = new Label {
+                Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Color.FromArgb(184, 176, 198),
+                Font = new Font("Segoe UI", 9.2F),
+                Text = "Quando você iniciar uma reprodução, o título atual aparecerá aqui."
+            };
+            resumePanel.Controls.Add(_homeResumeText);
+            resumePanel.Controls.Add(resumeHeading);
+            left.Controls.Add(resumePanel, 0, 1);
+
+            TableLayoutPanel right = new TableLayoutPanel {
+                Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
+                BackColor = Color.FromArgb(9, 8, 18), Padding = new Padding(0, 7, 5, 7)
+            };
+            right.RowStyles.Add(new RowStyle(SizeType.Percent, 64F));
+            right.RowStyles.Add(new RowStyle(SizeType.Percent, 36F));
+            home.Controls.Add(right, 1, 0);
+
+            Panel hero = new Panel {
+                Dock = DockStyle.Fill, BackColor = Color.FromArgb(17, 13, 29),
+                Margin = new Padding(0, 0, 0, 9), Padding = new Padding(20, 16, 20, 14)
+            };
+            _homeHeroPanel = hero;
+            try {
+                string bannerPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", "xenatv-cosmic-banner.jpg");
+                if (File.Exists(bannerPath)) _homeBannerImage = Image.FromFile(bannerPath);
+            } catch { _homeBannerImage = null; }
+            hero.Paint += delegate(object sender, PaintEventArgs e) {
+                Rectangle bounds = hero.ClientRectangle;
+                if (bounds.Width <= 0 || bounds.Height <= 0) return;
+                if (_homeBannerImage != null) {
+                    float scale = Math.Max((float)bounds.Width / _homeBannerImage.Width, (float)bounds.Height / _homeBannerImage.Height);
+                    int width = Math.Max(1, (int)Math.Ceiling(_homeBannerImage.Width * scale));
+                    int height = Math.Max(1, (int)Math.Ceiling(_homeBannerImage.Height * scale));
+                    Rectangle destination = new Rectangle(bounds.X + (bounds.Width - width) / 2, bounds.Y + (bounds.Height - height) / 2, width, height);
+                    e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    e.Graphics.DrawImage(_homeBannerImage, destination);
+                } else {
+                    using (LinearGradientBrush fallback = new LinearGradientBrush(bounds, Color.FromArgb(43, 28, 68), Color.FromArgb(10, 32, 37), 35F))
+                        e.Graphics.FillRectangle(fallback, bounds);
+                }
+                using (LinearGradientBrush shade = new LinearGradientBrush(bounds, Color.FromArgb(225, 5, 5, 14), Color.FromArgb(36, 5, 5, 14), 0F))
+                    e.Graphics.FillRectangle(shade, bounds);
+                DrawHomeConstellations(e.Graphics, bounds);
+                using (Pen border = new Pen(Color.FromArgb(83, 153, 109, 220), 1F))
+                    e.Graphics.DrawRectangle(border, 0, 0, bounds.Width - 1, bounds.Height - 1);
+            };
+
+            Label eyebrow = new Label {
+                Text = "XENATV  •  UM UNIVERSO DE HISTÓRIAS",
+                AutoSize = true, Location = new Point(22, 22),
+                ForeColor = Color.FromArgb(97, 255, 188),
+                Font = new Font("Segoe UI Semibold", 8F, FontStyle.Bold),
+                BackColor = Color.Transparent
+            };
+            _homeHeroTitle = new Label {
+                Text = "Sua próxima história começa aqui",
+                Location = new Point(22, 58), Size = new Size(620, 46),
+                ForeColor = Color.FromArgb(250, 247, 255),
+                Font = new Font("Segoe UI Semibold", 25F, FontStyle.Bold),
+                BackColor = Color.Transparent
+            };
+            _homeHeroSubtitle = new Label {
+                Text = "Filmes, séries e canais reunidos no seu universo XenaTV.",
+                Location = new Point(24, 111), Size = new Size(620, 44),
+                ForeColor = Color.FromArgb(218, 211, 233),
+                Font = new Font("Segoe UI", 10F),
+                BackColor = Color.Transparent
+            };
+            Button watch = StyledButton("▶  ASSISTIR", true);
+            watch.Location = new Point(22, 169); watch.Size = new Size(142, 42);
+            watch.Click += async delegate {
+                if (_homeFeaturedItem != null) await PlayOrOpenSeriesAsync(_homeFeaturedItem);
+                else if (_sectionButtons.ContainsKey("Movie")) _sectionButtons["Movie"].PerformClick();
+            };
+            Button browse = StyledButton("EXPLORAR CATÁLOGO", false);
+            browse.Location = new Point(176, 169); browse.Size = new Size(172, 42);
+            browse.Click += delegate {
+                if (_sectionButtons.ContainsKey("Movie")) _sectionButtons["Movie"].PerformClick();
+            };
+            hero.Controls.Add(eyebrow);
+            hero.Controls.Add(_homeHeroTitle);
+            hero.Controls.Add(_homeHeroSubtitle);
+            hero.Controls.Add(watch);
+            hero.Controls.Add(browse);
+            hero.SizeChanged += delegate {
+                int textWidth = Math.Max(250, hero.ClientSize.Width - 54);
+                _homeHeroTitle.Width = textWidth;
+                _homeHeroSubtitle.Width = textWidth;
+                int buttonY = Math.Max(157, Math.Min(190, hero.ClientSize.Height - 62));
+                watch.Location = new Point(22, buttonY);
+                browse.Location = new Point(176, buttonY);
+            };
+
+            Panel recommendations = new Panel {
+                Dock = DockStyle.Fill, BackColor = Color.FromArgb(12, 10, 20),
+                Padding = new Padding(3, 4, 3, 0), Margin = Padding.Empty
+            };
+            Label recommendationsHeading = new Label {
+                Text = "VOCÊ PODE GOSTAR", Dock = DockStyle.Top, Height = 34,
+                ForeColor = Color.FromArgb(237, 231, 247),
+                Font = new Font("Segoe UI Semibold", 11F, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            _homeRecommendations.Dock = DockStyle.Fill;
+            _homeRecommendations.BackColor = Color.FromArgb(12, 10, 20);
+            _homeRecommendations.Padding = new Padding(5, 5, 5, 8);
+            _homeRecommendations.ItemActivated += async delegate(CatalogItem item) { await PlayOrOpenSeriesAsync(item); };
+            _homeRecommendations.ItemReclassifyRequested += async delegate(CatalogItem item, string type) { await ReclassifyItemAsync(item, type); };
+            recommendations.Controls.Add(_homeRecommendations);
+            recommendations.Controls.Add(recommendationsHeading);
+            right.Controls.Add(hero, 0, 0);
+            right.Controls.Add(recommendations, 0, 1);
+            return home;
+        }
+
+        private void DrawHomeConstellations(Graphics graphics, Rectangle bounds)
+        {
+            PointF[] stars = new PointF[] {
+                new PointF(.08F,.22F), new PointF(.17F,.13F), new PointF(.28F,.22F),
+                new PointF(.38F,.12F), new PointF(.49F,.23F), new PointF(.61F,.13F),
+                new PointF(.75F,.21F), new PointF(.87F,.12F), new PointF(.94F,.29F),
+                new PointF(.14F,.69F), new PointF(.25F,.58F), new PointF(.37F,.72F),
+                new PointF(.53F,.58F), new PointF(.67F,.75F), new PointF(.81F,.58F),
+                new PointF(.91F,.75F)
+            };
+            int[,] links = new int[,] {
+                {0,1},{1,2},{2,3},{3,4},{4,5},{5,6},{6,7},{7,8},
+                {9,10},{10,11},{11,12},{12,13},{13,14},{14,15},
+                {2,10},{4,12},{6,14}
+            };
+            using (Pen line = new Pen(Color.FromArgb(43, 164, 112, 245), 1F))
+            using (SolidBrush purpleStar = new SolidBrush(Color.FromArgb(155, 188, 139, 255)))
+            using (SolidBrush greenStar = new SolidBrush(Color.FromArgb(125, 68, 255, 176)))
+            {
+                for (int i = 0; i < links.GetLength(0); i++) {
+                    PointF a = new PointF(bounds.X + stars[links[i,0]].X * bounds.Width, bounds.Y + stars[links[i,0]].Y * bounds.Height);
+                    PointF b = new PointF(bounds.X + stars[links[i,1]].X * bounds.Width, bounds.Y + stars[links[i,1]].Y * bounds.Height);
+                    graphics.DrawLine(line, a, b);
+                }
+                for (int i = 0; i < stars.Length; i++) {
+                    float x = bounds.X + stars[i].X * bounds.Width;
+                    float y = bounds.Y + stars[i].Y * bounds.Height;
+                    graphics.FillEllipse(i % 5 == 0 ? greenStar : purpleStar, x - 1.7F, y - 1.7F, 3.4F, 3.4F);
+                }
+            }
+        }
+
+        private void RefreshHomeDashboard()
+        {
+            if (_homeHost == null || _state == null || _closing) return;
+            List<CatalogItem> media = (_visible ?? new List<CatalogItem>())
+                .Where(item => item != null && (item.Type == "Movie" || item.Type == "Episode" || item.Type == "Series"))
+                .ToList();
+            _homeFeaturedItem = media.FirstOrDefault(item => item.Type == "Movie")
+                ?? media.FirstOrDefault(item => item.Type == "Episode")
+                ?? media.FirstOrDefault();
+            _homeHeroTitle.Text = _homeFeaturedItem == null
+                ? "Sua próxima história começa aqui" : _homeFeaturedItem.Name ?? "Destaque da sua biblioteca";
+            _homeHeroSubtitle.Text = _homeFeaturedItem == null
+                ? "Importe uma lista M3U ou uma fonte Xtream para descobrir seu catálogo."
+                : DisplayType(_homeFeaturedItem.Type) + "  •  " +
+                    (String.IsNullOrWhiteSpace(_homeFeaturedItem.Category) ? "Da sua biblioteca" : _homeFeaturedItem.Category) +
+                    "  •  " + media.Count.ToString("N0") + " títulos disponíveis";
+
+            _homeEpisodeList.SuspendLayout();
+            _homeEpisodeList.Controls.Clear();
+            List<CatalogItem> episodes = media.Where(item => item.Type == "Episode").Take(3).ToList();
+            if (episodes.Count == 0) {
+                Label empty = new Label {
+                    Text = "Os episódios da sua lista aparecerão aqui.",
+                    ForeColor = Color.FromArgb(154, 145, 171), AutoSize = false,
+                    Width = Math.Max(150, _homeEpisodeList.ClientSize.Width - 8), Height = 44,
+                    Font = new Font("Segoe UI", 8.8F)
+                };
+                _homeEpisodeList.Controls.Add(empty);
+            } else {
+                for (int i = 0; i < episodes.Count; i++) {
+                    CatalogItem episode = episodes[i];
+                    string detail = episode.Season > 0 && episode.Episode > 0
+                        ? "T" + episode.Season.ToString() + "  •  EP " + episode.Episode.ToString()
+                        : (String.IsNullOrWhiteSpace(episode.Category) ? "Episódio da sua lista" : episode.Category);
+                    Button card = StyledButton(episode.Name + Environment.NewLine + detail, false);
+                    card.Width = Math.Max(190, _homeEpisodeList.ClientSize.Width - 12);
+                    card.Height = 66; card.TextAlign = ContentAlignment.MiddleLeft;
+                    card.Padding = new Padding(12, 0, 8, 0);
+                    card.Click += async delegate { await PlayOrOpenSeriesAsync(episode); };
+                    _homeEpisodeList.Controls.Add(card);
+                }
+            }
+            _homeEpisodeList.ResumeLayout();
+
+            if (_playingItem != null && (_playingItem.Type == "Movie" || _playingItem.Type == "Episode" || _playingItem.Type == "Series"))
+                _homeResumeText.Text = "Em reprodução agora\n" + (_playingItem.Name ?? "Título selecionado") +
+                    "\nA reprodução atual continua no player da XenaTV.";
+            else
+                _homeResumeText.Text = "Quando você iniciar um filme ou episódio, ele aparecerá aqui como reprodução atual.";
+
+            List<CatalogItem> recommendations = media
+                .Where(item => _homeFeaturedItem == null || !String.Equals(ChannelGuideRules.Key(item), ChannelGuideRules.Key(_homeFeaturedItem), StringComparison.Ordinal))
+                .Take(6).ToList();
+            _homeRecommendations.Items = recommendations;
+            if (_homeHeroPanel != null) _homeHeroPanel.Invalidate();
+        }
+
         private TableLayoutPanel BuildSmartGuide()
         {
             TableLayoutPanel guide = new TableLayoutPanel {
@@ -2347,8 +2615,8 @@ namespace XenaTV.Windows
                 BackColor = Color.FromArgb(11, 9, 17), Margin = new Padding(0, 5, 0, 0),
                 Padding = new Padding(0)
             };
-            guide.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 22F));
-            guide.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40F));
+            guide.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 23F));
+            guide.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 39F));
             guide.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38F));
 
             Panel categories = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(17, 14, 24), Padding = new Padding(10) };
@@ -2377,7 +2645,7 @@ namespace XenaTV.Windows
                 Text = "CANAIS", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = Color.FromArgb(239, 233, 247), Font = new Font("Segoe UI Semibold", 10F, FontStyle.Bold)
             };
-            _guideImages = new ImageList { ImageSize = new Size(36, 36), ColorDepth = ColorDepth.Depth32Bit };
+            _guideImages = new ImageList { ImageSize = new Size(40, 40), ColorDepth = ColorDepth.Depth32Bit };
             _guideChannels = new ListView {
                 Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true,
                 MultiSelect = false, HideSelection = false, HeaderStyle = ColumnHeaderStyle.Nonclickable,
@@ -2452,13 +2720,17 @@ namespace XenaTV.Windows
         private void ApplySectionLayout()
         {
             bool liveGuide = String.Equals(_section, "Live", StringComparison.Ordinal);
-            if (_heroPanel != null) _heroPanel.Visible = !liveGuide;
+            bool home = String.Equals(_section, "Home", StringComparison.Ordinal);
+            bool catalog = !liveGuide && !home;
+
+            if (_heroPanel != null) _heroPanel.Visible = catalog;
             if (_contentLayout != null && _contentLayout.RowStyles.Count > 1)
-                _contentLayout.RowStyles[1].Height = liveGuide ? 0F : 140F;
+                _contentLayout.RowStyles[1].Height = (liveGuide || home) ? 0F : 140F;
 
             if (_guideHost != null) _guideHost.Visible = liveGuide;
-            if (_grid != null) _grid.Visible = !liveGuide;
-            if (_category != null) _category.Visible = !liveGuide;
+            if (_homeHost != null) _homeHost.Visible = home;
+            if (_grid != null) _grid.Visible = catalog;
+            if (_category != null) _category.Visible = catalog;
 
             if (liveGuide && _guidePreviewLayout != null && _playerLayout != null)
             {
@@ -2472,10 +2744,12 @@ namespace XenaTV.Windows
                 if (!Object.ReferenceEquals(_playerLayout.Parent, _contentLayout))
                     _contentLayout.Controls.Add(_playerLayout, 0, 3);
                 _contentLayout.SetRowSpan(_playerLayout, 1);
-                _playerLayout.Visible = true;
+                _playerLayout.Visible = !home;
             }
+
             if (liveGuide && _guideHost != null) _guideHost.BringToFront();
-            if (_guideHost != null && !_guideHost.Visible && _grid != null) _grid.BringToFront();
+            else if (home && _homeHost != null) _homeHost.BringToFront();
+            else if (catalog && _grid != null) _grid.BringToFront();
         }
 
         private void RefreshSmartGuide()
@@ -2525,7 +2799,7 @@ namespace XenaTV.Windows
                     string imageKey = GuideImageKey(item);
                     if (!_guideImages.Images.ContainsKey(imageKey))
                         _guideImages.Images.Add(imageKey, CreateGuidePlaceholder(item.Name));
-                    ListViewItem row = new ListViewItem(item.Name ?? "Canal sem nome") {
+                    ListViewItem row = new ListViewItem(String.Format("{0:000}  {1}", i + 1, item.Name ?? "Canal sem nome")) {
                         Tag = item, ImageKey = imageKey,
                         ToolTipText = String.IsNullOrWhiteSpace(item.Category) ? "Sem categoria" : item.Category
                     };
@@ -2753,7 +3027,7 @@ namespace XenaTV.Windows
 
         private void AddNav(FlowLayoutPanel nav, string caption, string key)
         {
-            Button button = StyledButton(caption, key == "Live");
+            Button button = StyledButton(caption, key == _section);
             _sectionButtons[key] = button;
             button.Width = 198; button.TextAlign = ContentAlignment.MiddleLeft; button.Padding = new Padding(14, 0, 4, 0); button.Click += delegate {
                 CancelEpisodeLoad();
@@ -2822,13 +3096,28 @@ namespace XenaTV.Windows
             int requestVersion = ++_catalogRefreshVersion;
             Task.Run(() => {
                 CatalogRefreshResult result = new CatalogRefreshResult();
-                if (updateCategories)
+                if (String.Equals(section, "Home", StringComparison.Ordinal))
                 {
-                    result.Categories = CatalogView.Categories(snapshot, section, current.Token, focusedSourceId, focusedSeriesId);
-                    category = CatalogView.ResolveCategory(result.Categories, category);
-                    result.SelectedCategory = category;
+                    string normalizedQuery = (query ?? "").Trim();
+                    result.Items = snapshot.Where(item =>
+                        item != null && (item.Type == "Movie" || item.Type == "Episode" || item.Type == "Series") &&
+                        (normalizedQuery.Length == 0 ||
+                         (item.Name ?? "").IndexOf(normalizedQuery, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         (item.Category ?? "").IndexOf(normalizedQuery, StringComparison.OrdinalIgnoreCase) >= 0))
+                        .ToList();
+                    result.Categories = new List<string>();
+                    result.SelectedCategory = "";
                 }
-                result.Items = CatalogView.Filter(snapshot, section, category, query, current.Token, focusedSourceId, focusedSeriesId);
+                else
+                {
+                    if (updateCategories)
+                    {
+                        result.Categories = CatalogView.Categories(snapshot, section, current.Token, focusedSourceId, focusedSeriesId);
+                        category = CatalogView.ResolveCategory(result.Categories, category);
+                        result.SelectedCategory = category;
+                    }
+                    result.Items = CatalogView.Filter(snapshot, section, category, query, current.Token, focusedSourceId, focusedSeriesId);
+                }
                 return result;
             }, current.Token).ContinueWith(task => {
                 if (Object.ReferenceEquals(_catalogFilterCancellation, current)) _catalogFilterCancellation = null;
@@ -2847,6 +3136,7 @@ namespace XenaTV.Windows
                 _visible = task.Result.Items;
                 _grid.Items = _visible;
                 UpdateHero();
+                if (_section == "Home") RefreshHomeDashboard();
                 if (_section == "Live") RefreshSmartGuide();
                 _status.Text = _visible.Count == 0
                     ? "Sem conteúdo nesta área. Importe uma fonte M3U ou Xtream para começar."
@@ -3108,6 +3398,7 @@ namespace XenaTV.Windows
             {
                 LibVlcPlayer.Play(item, _video.Handle);
                 _playingItem = item;
+                RefreshHomeDashboard();
                 _playerErrorReported = false;
                 _playerPauseReset();
                 _playerStatus.ForeColor = Color.FromArgb(216, 184, 126);
