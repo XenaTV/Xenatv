@@ -6,6 +6,8 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Globalization;
+using System.Xml;
 using Microsoft.Win32;
 using System.Net;
 using System.Runtime.InteropServices;
@@ -30,6 +32,7 @@ namespace XenaTV.Windows
         public string Secret { get; set; }
         public string UserAgent { get; set; }
         public string Referer { get; set; }
+        public string EpgAddress { get; set; }
     }
 
     public sealed class CatalogItem
@@ -404,6 +407,177 @@ namespace XenaTV.Windows
         {
             Operation = operation;
             StatusCode = statusCode;
+        }
+    }
+
+    internal sealed class EpgProgram
+    {
+        public string ChannelId { get; set; }
+        public DateTime StartUtc { get; set; }
+        public DateTime StopUtc { get; set; }
+        public string Title { get; set; }
+        public string Description { get; set; }
+    }
+
+    internal static class EpgCatalog
+    {
+        private const long MaxDocumentCharacters = 64L * 1024L * 1024L;
+        private const int MaxProgramsPerChannel = 40;
+        private const int MaxProgramsTotal = 200000;
+
+        public static Dictionary<string, List<EpgProgram>> Load(IEnumerable<Source> sources, CancellationToken cancellationToken)
+        {
+            Dictionary<string, List<EpgProgram>> merged = new Dictionary<string, List<EpgProgram>>(StringComparer.OrdinalIgnoreCase);
+            foreach (Source source in sources ?? Enumerable.Empty<Source>())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (source == null || String.IsNullOrWhiteSpace(source.EpgAddress)) continue;
+                try
+                {
+                    Uri uri;
+                    if (!Uri.TryCreate(source.EpgAddress.Trim(), UriKind.Absolute, out uri) ||
+                        (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                        throw new InvalidDataException("O endereço XMLTV precisa usar HTTP ou HTTPS.");
+
+                    HttpWebRequest request = (HttpWebRequest)WebRequest.Create(uri);
+                    request.Method = "GET";
+                    request.Timeout = 15000;
+                    request.ReadWriteTimeout = 15000;
+                    request.AllowAutoRedirect = true;
+                    request.UserAgent = "XenaTV-Windows/0.1";
+                    using (CancellationTokenRegistration registration = cancellationToken.Register(delegate { try { request.Abort(); } catch { } }))
+                    using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                    {
+                        if (response.StatusCode != HttpStatusCode.OK)
+                            throw new InvalidDataException("A fonte XMLTV respondeu HTTP " + (int)response.StatusCode + ".");
+                        if (response.ContentLength > MaxDocumentCharacters)
+                            throw new InvalidDataException("O arquivo XMLTV excede o limite de 64 MiB.");
+                        Dictionary<string, List<EpgProgram>> feed = Parse(response.GetResponseStream(), cancellationToken);
+                        foreach (KeyValuePair<string, List<EpgProgram>> entry in feed)
+                        {
+                            List<EpgProgram> destination;
+                            if (!merged.TryGetValue(entry.Key, out destination))
+                            {
+                                destination = new List<EpgProgram>();
+                                merged.Add(entry.Key, destination);
+                            }
+                            foreach (EpgProgram program in entry.Value)
+                            {
+                                if (destination.Count >= MaxProgramsPerChannel) break;
+                                destination.Add(program);
+                            }
+                        }
+                    }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    AppDiagnostics.Write("epg-load", ex, source, null, "XMLTV não carregado; a programação desta fonte ficará indisponível.");
+                }
+            }
+
+            foreach (List<EpgProgram> programs in merged.Values)
+                programs.Sort((left, right) => left.StartUtc.CompareTo(right.StartUtc));
+            return merged;
+        }
+
+        public static Dictionary<string, List<EpgProgram>> Parse(TextReader input, CancellationToken cancellationToken)
+        {
+            if (input == null) throw new ArgumentNullException("input");
+            XmlReaderSettings settings = new XmlReaderSettings {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+                MaxCharactersInDocument = MaxDocumentCharacters,
+                MaxCharactersFromEntities = 1024,
+                IgnoreComments = true,
+                IgnoreWhitespace = true,
+                CloseInput = false
+            };
+            Dictionary<string, List<EpgProgram>> programs = new Dictionary<string, List<EpgProgram>>(StringComparer.OrdinalIgnoreCase);
+            DateTime now = DateTime.UtcNow;
+            DateTime earliest = now.AddHours(-12);
+            DateTime latest = now.AddHours(48);
+            int total = 0;
+
+            using (XmlReader reader = XmlReader.Create(input, settings))
+            {
+                while (reader.Read())
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (reader.NodeType != XmlNodeType.Element || !String.Equals(reader.LocalName, "programme", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string channel = reader.GetAttribute("channel") ?? "";
+                    DateTime startUtc, stopUtc;
+                    bool validStart = TryParseTimestamp(reader.GetAttribute("start"), out startUtc);
+                    bool validStop = TryParseTimestamp(reader.GetAttribute("stop"), out stopUtc);
+                    string title = "";
+                    string description = "";
+
+                    using (XmlReader subtree = reader.ReadSubtree())
+                    {
+                        subtree.Read();
+                        while (subtree.Read())
+                        {
+                            if (subtree.NodeType != XmlNodeType.Element) continue;
+                            if (String.Equals(subtree.LocalName, "title", StringComparison.OrdinalIgnoreCase))
+                            {
+                                string language = subtree.GetAttribute("lang") ?? "";
+                                string value = subtree.ReadElementContentAsString().Trim();
+                                if (title.Length == 0 || language.StartsWith("pt", StringComparison.OrdinalIgnoreCase))
+                                    title = value;
+                            }
+                            else if (String.Equals(subtree.LocalName, "desc", StringComparison.OrdinalIgnoreCase))
+                            {
+                                string value = subtree.ReadElementContentAsString().Trim();
+                                if (description.Length == 0) description = value;
+                            }
+                        }
+                    }
+
+                    if (!validStart || !validStop || String.IsNullOrWhiteSpace(channel) ||
+                        stopUtc <= startUtc || stopUtc < earliest || startUtc > latest || String.IsNullOrWhiteSpace(title))
+                        continue;
+
+                    List<EpgProgram> channelPrograms;
+                    if (!programs.TryGetValue(channel, out channelPrograms))
+                    {
+                        channelPrograms = new List<EpgProgram>();
+                        programs.Add(channel, channelPrograms);
+                    }
+                    if (channelPrograms.Count < MaxProgramsPerChannel)
+                    {
+                        channelPrograms.Add(new EpgProgram {
+                            ChannelId = channel, StartUtc = startUtc, StopUtc = stopUtc,
+                            Title = title, Description = description
+                        });
+                        total++;
+                        if (total >= MaxProgramsTotal) break;
+                    }
+                }
+            }
+            return programs;
+        }
+
+        private static bool TryParseTimestamp(string raw, out DateTime utc)
+        {
+            utc = DateTime.MinValue;
+            Match match = Regex.Match(raw ?? "", @"^\s*(\d{14})(?:\s*([+-])(\d{2}):?(\d{2}))?\s*$");
+            if (!match.Success) return false;
+            DateTime wallClock;
+            if (!DateTime.TryParseExact(match.Groups[1].Value, "yyyyMMddHHmmss",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out wallClock)) return false;
+            int offsetMinutes = 0;
+            if (match.Groups[2].Success)
+            {
+                int hours, minutes;
+                if (!Int32.TryParse(match.Groups[3].Value, out hours) ||
+                    !Int32.TryParse(match.Groups[4].Value, out minutes) || hours > 14 || minutes > 59) return false;
+                offsetMinutes = (hours * 60 + minutes) * (match.Groups[2].Value == "+" ? 1 : -1);
+            }
+            utc = DateTime.SpecifyKind(wallClock.AddMinutes(-offsetMinutes), DateTimeKind.Utc);
+            return true;
         }
     }
 
