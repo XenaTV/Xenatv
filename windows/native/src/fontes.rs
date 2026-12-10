@@ -55,18 +55,24 @@ fn ler_lista_da_url(
     }
 
     let texto = String::from_utf8_lossy(&bytes).into_owned();
-    let inicio = texto.trim_start_matches('\u{feff}').trim_start();
-    let parece_m3u = inicio.starts_with("#EXTM3U")
-        || texto.lines().any(|linha| {
-            let linha = linha.trim();
-            linha.starts_with("#EXTINF:") || linha.starts_with("#extinf:")
-        });
 
-    if !parece_m3u {
+    if !parece_m3u(&texto) {
         return Err("O conteúdo recebido não parece ser uma lista M3U/M3U8 válida.".into());
     }
 
     Ok(texto)
+}
+
+fn parece_m3u(texto: &str) -> bool {
+    let sem_bom = texto.trim_start_matches('\u{feff}').trim_start();
+    let cabecalho_valido = sem_bom.lines().next()
+        .map(|linha| linha.trim().eq_ignore_ascii_case("#EXTM3U"))
+        .unwrap_or(false);
+    cabecalho_valido || sem_bom.lines().any(|linha| {
+        linha.trim().split_once(':')
+            .map(|(tag, _)| tag.eq_ignore_ascii_case("#EXTINF"))
+            .unwrap_or(false)
+    })
 }
 
 /// Baixa uma lista M3U/M3U8 pela rede. Execute em uma thread de trabalho.
@@ -136,6 +142,13 @@ mod tests {
     fn rejeita_servidor_xtream_com_esquema_nao_http() {
         assert!(montar_url_xtream("ftp://iptv.example", "u", "p").is_err());
         assert!(montar_url_xtream("https://iptv.example", "", "p").is_err());
+    }
+
+    #[test]
+    fn valida_tags_m3u_sem_diferenciar_maiusculas_e_minusculas() {
+        assert!(parece_m3u("#extm3u\\n#extinf:-1,Canal\\nhttps://exemplo.invalid/canal"));
+        assert!(parece_m3u("#ExtInf:-1,Canal\\nhttps://exemplo.invalid/canal"));
+        assert!(!parece_m3u("<html>não é uma lista</html>"));
     }
 
     #[test]
