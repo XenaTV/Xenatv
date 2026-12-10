@@ -7,7 +7,7 @@ on:
       - "windows/native/**"
       - ".github/workflows/windows-native.yml"
   pull_request:
-    branches: [main]
+    branches: [main, windows-complete-polish]
     paths:
       - "windows/native/**"
       - ".github/workflows/windows-native.yml"
@@ -30,3 +30,15 @@ jobs:
       - name: Check Windows native application
         working-directory: windows/native
         run: cargo check
+      - name: Build release executable
+        working-directory: windows/native
+        run: cargo build --release
+      - name: Upload experimental Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: XenaTV-Windows-Native-${{ github.sha }}
+          path: |
+            windows/native/target/release/xenatv-windows-native.exe
+            windows/native/README.md
+          if-no-files-found: error
+          retention-days: 14
