@@ -83,6 +83,9 @@ struct XenaTv {
     status: String,
     arquivo_lista: Option<String>,
     url_fonte: String,
+    xtream_servidor: String,
+    xtream_usuario: String,
+    xtream_senha: String,
     importacao_em_andamento: Option<Receiver<Result<ResultadoImportacao, String>>>,
     player: mpv::MpvPlayer,
     volume: f32,
@@ -110,6 +113,9 @@ impl Default for XenaTv {
             status: "Importe uma lista M3U/M3U8 para começar.".into(),
             arquivo_lista: None,
             url_fonte: String::new(),
+            xtream_servidor: String::new(),
+            xtream_usuario: String::new(),
+            xtream_senha: String::new(),
             importacao_em_andamento: None,
             player: mpv::MpvPlayer::default(),
             volume: 85.0,
@@ -251,6 +257,29 @@ impl XenaTv {
             let combinado = catalogo_base.combinado_com(&nova);
             let pastas = combinado.pastas();
             Ok((combinado, pastas, quantidade_nova, "Lista remota".into()))
+        });
+    }
+
+    fn importar_xtream(&mut self) {
+        let servidor = self.xtream_servidor.trim().to_string();
+        let usuario = self.xtream_usuario.trim().to_string();
+        let senha = self.xtream_senha.clone();
+
+        if servidor.is_empty() || usuario.is_empty() || senha.is_empty() {
+            self.status = "Preencha servidor, usuário e senha Xtream.".into();
+            return;
+        }
+
+        // Limpa a senha do campo imediatamente; a cópia de trabalho vive só até o fim da requisição.
+        self.xtream_senha.clear();
+        let catalogo_base = self.catalogo.clone();
+        self.iniciar_importacao(move || {
+            let texto = fontes::baixar_lista_xtream(&servidor, &usuario, &senha)?;
+            let nova = catalogo::Catalogo::from_m3u(&texto);
+            let quantidade_nova = nova.canais.len();
+            let combinado = catalogo_base.combinado_com(&nova);
+            let pastas = combinado.pastas();
+            Ok((combinado, pastas, quantidade_nova, "Fonte Xtream".into()))
         });
     }
 
@@ -424,6 +453,28 @@ impl XenaTv {
                         } else {
                             ui.label("O endereço não será salvo em disco.");
                         }
+                    });
+                });
+                ui.collapsing("✦ Conectar fonte Xtream Codes", |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.xtream_servidor)
+                        .hint_text("https://servidor:porta")
+                        .desired_width(f32::INFINITY));
+                    ui.add(egui::TextEdit::singleline(&mut self.xtream_usuario)
+                        .hint_text("Usuário")
+                        .desired_width(f32::INFINITY));
+                    ui.add(egui::TextEdit::singleline(&mut self.xtream_senha)
+                        .password(true)
+                        .hint_text("Senha")
+                        .desired_width(f32::INFINITY));
+                    ui.horizontal(|ui| {
+                        let ocupado = self.importacao_em_andamento.is_some();
+                        let preenchido = !self.xtream_servidor.trim().is_empty()
+                            && !self.xtream_usuario.trim().is_empty()
+                            && !self.xtream_senha.is_empty();
+                        if ui.add_enabled(!ocupado && preenchido, egui::Button::new("Conectar Xtream")).clicked() {
+                            self.importar_xtream();
+                        }
+                        ui.label("Credenciais não são salvas; são usadas apenas para baixar a lista.");
                     });
                 });
                 ui.add_space(8.0);
