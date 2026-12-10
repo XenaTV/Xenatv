@@ -62,8 +62,8 @@ fn desserializar_cache_catalogo(texto: &str) -> Result<catalogo::Catalogo, Strin
     Ok(catalogo::Catalogo::from_canais(cache.canais))
 }
 
-const ESTADO_MAGIC: &[u8] = b"XENATV-AESGCM-DPAPI-1\\0";
-const ESTADO_MAGIC_LEGADO: &[u8] = b"XENATV-DPAPI-1\\0";
+const ESTADO_MAGIC: &[u8] = b"XENATV-AESGCM-DPAPI-1\0";
+const ESTADO_MAGIC_LEGADO: &[u8] = b"XENATV-DPAPI-1\0";
 const TAMANHO_CHAVE_AES: usize = 32;
 const TAMANHO_NONCE_AES: usize = 12;
 const TAMANHO_MAXIMO_CHAVE_PROTEGIDA: usize = 4096;
@@ -133,12 +133,13 @@ fn ler_arquivo_estado(path: &std::path::Path) -> Result<String, String> {
         let chave = Zeroizing::new(chave);
         let cifra = Aes256Gcm::new_from_slice(&chave[..])
             .map_err(|_| "Não foi possível inicializar a proteção AES.".to_string())?;
-        let mut plano = cifra.decrypt(Nonce::from_slice(nonce), texto_cifrado)
-            .map_err(|_| "O conteúdo protegido falhou na verificação de integridade.".to_string())?;
+        let plano = Zeroizing::new(
+            cifra.decrypt(Nonce::from_slice(nonce), texto_cifrado)
+                .map_err(|_| "O conteúdo protegido falhou na verificação de integridade.".to_string())?
+        );
         let texto = std::str::from_utf8(&plano)
             .map_err(|_| "O conteúdo protegido não está em UTF-8 válido.".to_string())?
             .to_string();
-        zeroize::Zeroize::zeroize(&mut plano);
         Ok(texto)
     }
     #[cfg(not(windows))]
@@ -1506,6 +1507,21 @@ mod dpapi_tests {
         gravar_estado_protegido(&caminho, conteudo).expect("DPAPI deve proteger o estado");
         let bytes = std::fs::read(&caminho).expect("arquivo protegido deve existir");
         assert!(bytes.starts_with(ESTADO_MAGIC));
+        assert!(
+            !bytes.windows(conteudo.len()).any(|janela| janela == conteudo.as_bytes()),
+            "o conteúdo/URL não pode aparecer em texto puro no arquivo"
+        );
+
+        let adulterado = std::env::temp_dir().join(format!(
+            "xenatv-dpapi-tampered-{}.dat",
+            std::process::id()
+        ));
+        let mut bytes_adulterados = bytes.clone();
+        let ultimo = bytes_adulterados.last_mut().expect("arquivo cifrado não pode estar vazio");
+        *ultimo ^= 0x01;
+        std::fs::write(&adulterado, bytes_adulterados).expect("arquivo adulterado deve ser criado");
+        assert!(ler_arquivo_estado(&adulterado).is_err(), "AES-GCM deve detectar adulteração");
+        let _ = std::fs::remove_file(&adulterado);
 
         let (restaurado, erro) = ler_estado_protegido(&caminho);
         assert!(!erro);
@@ -1519,6 +1535,38 @@ mod dpapi_tests {
 
         let _ = std::fs::remove_file(caminho);
         let _ = std::fs::remove_file(backup);
+    #[test]
+    fn estado_legado_dpapi_e_migrado_para_aes_gcm_com_chave_dpapi() {
+        let caminho = std::env::temp_dir().join(format!(
+            "xenatv-dpapi-legacy-{}.dat",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&caminho);
+        let conteudo = "https://legacy.invalid/live/user/password/stream";
+        let protegido = windows_dpapi::encrypt_data(
+            conteudo.as_bytes(),
+            windows_dpapi::Scope::User,
+            None,
+        ).expect("DPAPI legado deve proteger o texto pequeno");
+        let mut bytes = ESTADO_MAGIC_LEGADO.to_vec();
+        bytes.extend_from_slice(&protegido);
+        std::fs::write(&caminho, bytes).expect("estado legado deve ser escrito");
+
+        let (restaurado, erro) = ler_estado_protegido(&caminho);
+        assert!(!erro);
+        assert_eq!(restaurado.as_deref(), Some(conteudo));
+
+        let bytes_novos = std::fs::read(&caminho).expect("arquivo migrado deve existir");
+        assert!(bytes_novos.starts_with(ESTADO_MAGIC));
+        assert!(
+            !bytes_novos.windows(conteudo.len()).any(|janela| janela == conteudo.as_bytes()),
+            "o arquivo migrado não pode conter o texto original"
+        );
+
+        let _ = std::fs::remove_file(&caminho);
+        let _ = std::fs::remove_file(caminho.with_extension("bak"));
+        let _ = std::fs::remove_file(caminho.with_extension("tmp"));
+    }
     }
 }
 
