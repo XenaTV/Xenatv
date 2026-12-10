@@ -1301,8 +1301,8 @@ namespace XenaTV.Windows
 
     internal sealed class CatalogCardGrid : ScrollableControl
     {
-        private const int CardWidth = 190;
-        private const int CardHeight = 258;
+        private const int CardWidth = 180;
+        private const int CardHeight = 300;
         private const int Gap = 16;
         private IList<CatalogItem> _items = new List<CatalogItem>();
         private readonly Dictionary<string, Image> _artwork = new Dictionary<string, Image>(StringComparer.Ordinal);
@@ -1397,8 +1397,8 @@ namespace XenaTV.Windows
 
         private void DrawCard(Graphics graphics, Rectangle bounds, CatalogItem item, bool selected, bool hovered)
         {
-            Rectangle poster = new Rectangle(bounds.X + 1, bounds.Y + 1, bounds.Width - 2, 155);
-            Rectangle information = new Rectangle(bounds.X + 1, bounds.Y + 153, bounds.Width - 2, bounds.Height - 154);
+            Rectangle poster = new Rectangle(bounds.X + 1, bounds.Y + 1, bounds.Width - 2, 215);
+            Rectangle information = new Rectangle(bounds.X + 1, bounds.Y + 213, bounds.Width - 2, bounds.Height - 214);
             Color accent = TypeColor(item.Type);
             using (GraphicsPath path = Rounded(bounds, 13))
             using (LinearGradientBrush cardFill = new LinearGradientBrush(bounds, Color.FromArgb(30, 26, 39), Color.FromArgb(18, 16, 25), 90F))
