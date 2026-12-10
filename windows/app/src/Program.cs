@@ -1308,6 +1308,7 @@ namespace XenaTV.Windows
         private readonly Dictionary<string, Image> _artwork = new Dictionary<string, Image>(StringComparer.Ordinal);
         private readonly HashSet<string> _artworkPending = new HashSet<string>(StringComparer.Ordinal);
         private readonly object _artworkGate = new object();
+        private readonly SemaphoreSlim _artworkSlots = new SemaphoreSlim(4, 4);
         private int _selectedIndex = -1;
         private int _hoverIndex = -1;
         public event Action<CatalogItem> ItemActivated;
@@ -1412,6 +1413,8 @@ namespace XenaTV.Windows
             {
                 GraphicsState artState = graphics.Save();
                 graphics.SetClip(artPath);
+                graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 if (artwork != null)
                 {
                     Rectangle destination = poster;
@@ -1463,6 +1466,13 @@ namespace XenaTV.Windows
                 TextRenderer.DrawText(graphics, TypeLabel(item.Type), badgeFont, badge, Color.FromArgb(228, 220, 242), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
 
+            if (selected || hovered)
+            {
+                Rectangle accentLine = new Rectangle(bounds.X + 13, bounds.Bottom - 3, bounds.Width - 26, 2);
+                using (SolidBrush accentBrush = new SolidBrush(selected ? Color.FromArgb(190, 139, 255) : Color.FromArgb(85, 190, 154)))
+                    graphics.FillRectangle(accentBrush, accentLine);
+            }
+
             Rectangle title = new Rectangle(bounds.X + 12, information.Y + 9, bounds.Width - 24, 43);
             Rectangle category = new Rectangle(bounds.X + 12, information.Bottom - 24, bounds.Width - 24, 16);
             using (Font titleFont = new Font("Segoe UI Semibold", 9.6F, FontStyle.Bold))
@@ -1489,8 +1499,11 @@ namespace XenaTV.Windows
             Task.Run(() =>
             {
                 Image loaded = null;
+                bool slotAcquired = false;
                 try
                 {
+                    slotAcquired = _artworkSlots.Wait(6000);
+                    if (!slotAcquired || IsDisposed) return;
                     Uri uri;
                     if (!Uri.TryCreate(url, UriKind.Absolute, out uri) ||
                         (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)) return;
@@ -1503,7 +1516,9 @@ namespace XenaTV.Windows
                     using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
                     {
                         if (response.StatusCode != HttpStatusCode.OK ||
-                            (response.ContentLength > 4 * 1024 * 1024)) return;
+                            (response.ContentLength > 4 * 1024 * 1024) ||
+                            String.IsNullOrEmpty(response.ContentType) ||
+                            !response.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) return;
                         using (Stream input = response.GetResponseStream())
                         using (MemoryStream output = new MemoryStream())
                         {
@@ -1518,7 +1533,11 @@ namespace XenaTV.Windows
                             }
                             output.Position = 0;
                             using (Image decoded = Image.FromStream(output))
+                            {
+                                if (decoded.Width <= 0 || decoded.Height <= 0 ||
+                                    decoded.Width > 6000 || decoded.Height > 6000) return;
                                 loaded = new Bitmap(decoded);
+                            }
                         }
                     }
                 }
@@ -1531,6 +1550,7 @@ namespace XenaTV.Windows
                         if (loaded != null && !IsDisposed && _artwork.Count < 80) _artwork[url] = loaded;
                         else if (loaded != null) loaded.Dispose();
                     }
+                    if (slotAcquired) _artworkSlots.Release();
                     if (!IsDisposed && IsHandleCreated)
                     {
                         try { BeginInvoke((Action)delegate { if (!IsDisposed) Invalidate(); }); }
