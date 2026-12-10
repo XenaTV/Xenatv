@@ -258,6 +258,9 @@ fn classificar_conteudo(
 
     let caminho = url.split(|ch| ch == '?' || ch == '#').next().unwrap_or(url).to_lowercase();
     let segmentos: Vec<&str> = caminho.split('/').collect();
+    if segmentos.iter().any(|p| *p == "live" || *p == "channel" || *p == "channels" || *p == "tv") {
+        return TipoConteudo::Canal;
+    }
     if segmentos.iter().any(|p| *p == "movie" || *p == "movies" || *p == "film" || *p == "films") {
         return TipoConteudo::Filme;
     }
@@ -502,6 +505,15 @@ mod tests {
         assert_eq!(pastas.iter().find(|(nome, _)| nome == "Filmes").unwrap().1, 1);
         assert_eq!(pastas.iter().find(|(nome, _)| nome == "Séries").unwrap().1, 1);
         assert_eq!(pastas.iter().find(|(nome, _)| nome == "Filmes e Séries").unwrap().1, 2);
+    }
+
+    #[test]
+    fn caminho_live_tem_precedencia_sobre_nome_de_grupo_de_filmes() {
+        let m3u = "#EXTM3U\n#EXTINF:-1 group-title=\"Movies\",Canal de cinema ao vivo\nhttps://iptv.invalid/live/user/pass/789.ts\n";
+        let catalogo = Catalogo::from_m3u(m3u);
+        assert_eq!(catalogo.canais[0].tipo, TipoConteudo::Canal);
+        assert_eq!(catalogo.filtrar("Todos os canais", "").len(), 1);
+        assert_eq!(catalogo.filtrar("Filmes", "").len(), 0);
     }
 
     #[test]
