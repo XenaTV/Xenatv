@@ -69,7 +69,7 @@ impl Catalogo {
                     .filter(|s| !s.trim().is_empty())
                     .cloned();
 
-                let texto_busca = format!("{} {}", nome.to_lowercase(), grupo.to_lowercase());
+                let texto_busca = format!("{} {}", normalizar_busca(&nome), normalizar_busca(&grupo));
                 canais.push(Canal {
                     nome,
                     grupo,
@@ -82,7 +82,7 @@ impl Catalogo {
                 // em vez de descartá-los silenciosamente.
                 let nome = nome_de_url(line).unwrap_or_else(|| format!("Canal sem nome {}", canais.len() + 1));
                 let grupo = grupo_extgrp.take().unwrap_or_else(|| "Outros".into());
-                let texto_busca = format!("{} {}", nome.to_lowercase(), grupo.to_lowercase());
+                let texto_busca = format!("{} {}", normalizar_busca(&nome), normalizar_busca(&grupo));
                 canais.push(Canal {
                     nome,
                     grupo,
@@ -156,7 +156,7 @@ impl Catalogo {
     }
 
     pub fn filtrar(&self, pasta: &str, busca: &str) -> Vec<usize> {
-        let termo = busca.trim().to_lowercase();
+        let termo = normalizar_busca(busca.trim());
         self.canais.iter().enumerate().filter_map(|(i, c)| {
             let grupo = if c.grupo.trim().is_empty() { "Outros" } else { &c.grupo };
             let categoria = categoria_padrao(grupo);
@@ -175,6 +175,25 @@ impl Catalogo {
             (pasta_ok && busca_ok).then_some(i)
         }).collect()
     }
+}
+
+/// Normaliza acentos comuns do português e caixa para tornar a busca tolerante.
+pub fn normalizar_busca(texto: &str) -> String {
+    texto.to_lowercase().chars().flat_map(|caractere| {
+        let substituto = match caractere {
+            'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' => "a",
+            'ç' => "c",
+            'é' | 'è' | 'ê' | 'ë' => "e",
+            'í' | 'ì' | 'î' | 'ï' => "i",
+            'ñ' => "n",
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => "o",
+            'ú' | 'ù' | 'û' | 'ü' => "u",
+            'ý' | 'ÿ' => "y",
+            'ß' => "ss",
+            _ => return caractere.to_string(),
+        };
+        substituto.to_string()
+    }).collect()
 }
 
 /// Confere a tag inicial sem diferenciar maiúsculas/minúsculas.
@@ -312,8 +331,9 @@ mod tests {
         );
         assert_eq!(catalogo.canais[0].nome, "TV São Luís");
         assert_eq!(catalogo.canais[0].grupo, "Notícias");
-        assert!(catalogo.canais[0].texto_busca.contains("são luís"));
+        assert!(catalogo.canais[0].texto_busca.contains("sao luis"));
         assert_eq!(catalogo.filtrar("Todos os canais", "SÃO LUÍS").len(), 1);
+        assert_eq!(catalogo.filtrar("Todos os canais", "sao luis").len(), 1);
     }
 
     #[test]
