@@ -5,6 +5,7 @@ mod fontes;
 mod mpv;
 mod logos;
 mod epg;
+mod jogos;
 
 use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Stroke, Vec2};
 use serde::{Deserialize, Serialize};
@@ -312,6 +313,10 @@ struct XenaTv {
     xtream_usuario: String,
     xtream_senha: String,
     url_epg: String,
+    jogos_token: Zeroizing<String>,
+    jogos_lista: Vec<jogos::Partida>,
+    jogos_status: String,
+    buscar_jogos_em_andamento: Option<Receiver<Result<Vec<jogos::Partida>, String>>>,
     guia: epg::Guia,
     importacao_epg_em_andamento: Option<Receiver<Result<ResultadoGuiaImportacao, String>>>,
     restauracao_epg_em_andamento: Option<Receiver<Result<epg::Guia, String>>>,
@@ -352,6 +357,10 @@ impl Default for XenaTv {
             xtream_usuario: String::new(),
             xtream_senha: String::new(),
             url_epg: String::new(),
+            jogos_token: Zeroizing::new(String::new()),
+            jogos_lista: Vec::new(),
+            jogos_status: "Conecte uma chave football-data.org para carregar partidas reais.".into(),
+            buscar_jogos_em_andamento: None,
             guia: epg::Guia::default(),
             importacao_epg_em_andamento: None,
             restauracao_epg_em_andamento: None,
@@ -369,6 +378,7 @@ impl Default for XenaTv {
         app.carregar_config_mpv();
         app.carregar_config_volume();
         app.carregar_config_modo_video();
+        app.carregar_token_jogos();
         app.iniciar_restauracao_guia();
         app
     }
@@ -393,6 +403,10 @@ impl XenaTv {
 
     fn caminho_config_modo_video() -> PathBuf {
         Self::pasta_dados().join("video-fit.txt")
+    }
+
+    fn caminho_token_jogos() -> PathBuf {
+        Self::pasta_dados().join("football-data-token.dat")
     }
 
     fn caminho_catalogo_cache() -> PathBuf {
@@ -484,6 +498,108 @@ impl XenaTv {
         let valor = self.volume.round().clamp(0.0, 100.0) as u8;
         std::fs::write(Self::caminho_config_volume(), valor.to_string())
             .map_err(|erro| format!("Não foi possível salvar o volume: {erro}"))
+    }
+
+    fn carregar_token_jogos(&mut self) {
+        let (token, falha) = ler_estado_protegido(&Self::caminho_token_jogos());
+        match token {
+            Some(token) => {
+                self.jogos_token = Zeroizing::new(token);
+                self.jogos_status = "Chave football-data.org restaurada com proteção local.".into();
+            }
+            None if falha => {
+                self.jogos_status = "Não foi possível abrir a chave esportiva protegida deste usuário.".into();
+            }
+            None => {}
+        }
+    }
+
+    fn salvar_token_jogos(&mut self) {
+        let token = self.jogos_token.trim();
+        if token.is_empty() {
+            self.jogos_status = "Informe sua chave football-data.org antes de salvar.".into();
+            return;
+        }
+        if let Err(erro) = jogos::validar_token(token) {
+            self.jogos_status = erro;
+            return;
+        }
+        self.jogos_status = match gravar_estado_protegido(&Self::caminho_token_jogos(), token) {
+            Ok(()) => "Chave salva com criptografia AES-256-GCM e proteção DPAPI do Windows.".into(),
+            Err(erro) => format!("A chave está disponível nesta sessão, mas não foi salva: {erro}"),
+        };
+    }
+
+    fn remover_token_jogos(&mut self) {
+        self.jogos_token.clear();
+        let caminho = Self::caminho_token_jogos();
+        let mut falha = None;
+        for arquivo in [caminho.clone(), caminho.with_extension("bak"), caminho.with_extension("tmp")] {
+            if arquivo.exists() {
+                if let Err(erro) = std::fs::remove_file(&arquivo) {
+                    falha = Some(erro.to_string());
+                }
+            }
+        }
+        self.jogos_status = match falha {
+            Some(erro) => format!("A chave foi limpa da sessão, mas não foi possível remover todos os arquivos protegidos: {erro}"),
+            None => "Chave removida da sessão e do armazenamento local.".into(),
+        };
+    }
+
+    fn buscar_jogos(&mut self) {
+        if self.buscar_jogos_em_andamento.is_some() {
+            self.jogos_status = "Já existe uma consulta de jogos em andamento.".into();
+            return;
+        }
+        let token = Zeroizing::new(self.jogos_token.trim().to_string());
+        if let Err(erro) = jogos::validar_token(&token) {
+            self.jogos_status = erro;
+            return;
+        }
+        let (enviar, receber) = mpsc::channel();
+        let iniciado = thread::Builder::new()
+            .name("xenatv-football-data".into())
+            .spawn(move || {
+                let resultado = jogos::buscar_proximas_partidas(&token);
+                let _ = enviar.send(resultado);
+            });
+        match iniciado {
+            Ok(_) => {
+                self.buscar_jogos_em_andamento = Some(receber);
+                self.jogos_status = "Consultando agenda e resultados disponíveis…".into();
+            }
+            Err(erro) => self.jogos_status = format!("Não foi possível iniciar a consulta esportiva: {erro}"),
+        }
+    }
+
+    fn verificar_jogos(&mut self, ctx: &egui::Context) {
+        let resultado = match self.buscar_jogos_em_andamento.as_ref() {
+            Some(rx) => match rx.try_recv() {
+                Ok(resultado) => Some(resultado),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err("A consulta de jogos foi interrompida.".into())),
+            },
+            None => None,
+        };
+        if let Some(resultado) = resultado {
+            self.buscar_jogos_em_andamento = None;
+            match resultado {
+                Ok(partidas) => {
+                    let total = partidas.len();
+                    self.jogos_lista = partidas;
+                    self.jogos_status = if total == 0 {
+                        "A fonte não retornou partidas para este período nas competições disponíveis na sua assinatura.".into()
+                    } else {
+                        format!("{total} partidas carregadas da football-data.org.")
+                    };
+                }
+                Err(erro) => self.jogos_status = erro,
+            }
+        }
+        if self.buscar_jogos_em_andamento.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(140));
+        }
     }
 
     fn carregar_config_mpv(&mut self) {
@@ -1806,8 +1922,60 @@ impl XenaTv {
                     }
                     "Jogos" => {
                         ui.heading(RichText::new("Jogos").size(30.0).color(Color32::WHITE));
+                        ui.label(RichText::new("Agenda e resultados reais · próximos 7 dias").size(12.0).color(Color32::from_rgb(174,169,190)));
+                        ui.add_space(12.0);
+                        ui.label(RichText::new("CHAVE DA API").strong().color(Self::acento()));
+                        ui.add(egui::TextEdit::singleline(&mut self.jogos_token)
+                            .password(true)
+                            .hint_text("Cole sua chave pessoal football-data.org")
+                            .desired_width(f32::INFINITY));
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Salvar chave protegida").clicked() {
+                                self.salvar_token_jogos();
+                            }
+                            if ui.add_enabled(!self.jogos_token.trim().is_empty() && self.buscar_jogos_em_andamento.is_none(), egui::Button::new("↻ Atualizar jogos")).clicked() {
+                                self.buscar_jogos();
+                            }
+                            if ui.add_enabled(!self.jogos_token.is_empty(), egui::Button::new("Remover chave")).clicked() {
+                                self.remover_token_jogos();
+                            }
+                            if self.buscar_jogos_em_andamento.is_some() {
+                                ui.spinner();
+                            }
+                        });
+                        ui.label(RichText::new(&self.jogos_status).size(11.0).color(Color32::from_rgb(174,169,190)));
+                        ui.add_space(12.0);
+                        if self.jogos_lista.is_empty() {
+                            ui.label(RichText::new("Depois de conectar sua chave e atualizar, as partidas cobertas pelo seu plano aparecerão aqui.").color(Color32::from_rgb(190,184,210)));
+                        } else {
+                            egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                                for partida in &self.jogos_lista {
+                                    egui::Frame::new()
+                                        .fill(Color32::from_rgba_unmultiplied(255,255,255,9))
+                                        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(166,113,255,45)))
+                                        .corner_radius(12)
+                                        .inner_margin(12)
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.label(RichText::new(partida.horario_local()).strong().color(Self::acento()));
+                                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                    ui.label(RichText::new(partida.status_resumido()).size(10.0).color(Color32::from_rgb(174,169,190)));
+                                                });
+                                            });
+                                            ui.label(RichText::new(partida.competicao_nome()).size(10.0).color(Color32::from_rgb(174,169,190)));
+                                            ui.horizontal(|ui| {
+                                                ui.add_sized([ui.available_width() * 0.40, 28.0], egui::Label::new(RichText::new(partida.mandante_nome()).strong().color(Color32::WHITE)));
+                                                ui.label(RichText::new(partida.placar_ou_vs()).size(17.0).strong().color(Color32::WHITE));
+                                                ui.label(RichText::new(partida.visitante_nome()).strong().color(Color32::WHITE));
+                                            });
+                                        });
+                                    ui.add_space(6.0);
+                                }
+                            });
+                        }
                         ui.add_space(8.0);
-                        ui.label(RichText::new("Placar e agenda esportiva serão conectados a dados ao vivo. Por enquanto, não exibimos horários ou resultados inventados.").color(Color32::from_rgb(190,184,210)));
+                        ui.label(RichText::new("Dados fornecidos por football-data.org. A cobertura de competições depende do plano associado à sua chave; a API aplica limites de requisição.").size(10.0).color(Color32::from_rgb(150,145,170)));
+                        ui.hyperlink_to("Criar/gerenciar chave pessoal", "https://www.football-data.org/client/register");
                     }
                     "Configurações" => {
                         ui.heading(RichText::new("Configurações").size(30.0).color(Color32::WHITE));
@@ -1956,6 +2124,7 @@ impl eframe::App for XenaTv {
 
         self.verificar_importacao(&ctx);
         self.verificar_importacao_epg(&ctx);
+        self.verificar_jogos(&ctx);
 
         let video_ativo = self.player.esta_ativo();
         egui::CentralPanel::default()
