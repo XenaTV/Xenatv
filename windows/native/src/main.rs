@@ -172,6 +172,7 @@ impl Default for XenaTv {
         };
         app.carregar_estado();
         app.carregar_config_mpv();
+        app.carregar_config_volume();
         app
     }
 }
@@ -187,6 +188,27 @@ impl XenaTv {
 
     fn caminho_config_mpv() -> PathBuf {
         Self::pasta_dados().join("mpv-path.txt")
+    }
+
+    fn caminho_config_volume() -> PathBuf {
+        Self::pasta_dados().join("volume.txt")
+    }
+
+    fn carregar_config_volume(&mut self) {
+        if let Ok(texto) = std::fs::read_to_string(Self::caminho_config_volume()) {
+            match texto.trim().parse::<u8>() {
+                Ok(valor) if valor <= 100 => self.volume = valor as f32,
+                _ => self.status = "O volume salvo era inválido; usando o padrão de 85%.".into(),
+            }
+        }
+    }
+
+    fn salvar_config_volume(&self) -> Result<(), String> {
+        std::fs::create_dir_all(Self::pasta_dados())
+            .map_err(|erro| format!("Não foi possível criar a pasta de configurações: {erro}"))?;
+        let valor = self.volume.round().clamp(0.0, 100.0) as u8;
+        std::fs::write(Self::caminho_config_volume(), valor.to_string())
+            .map_err(|erro| format!("Não foi possível salvar o volume: {erro}"))
     }
 
     fn carregar_config_mpv(&mut self) {
@@ -779,7 +801,14 @@ impl XenaTv {
                         egui::Slider::new(&mut self.volume, 0.0..=100.0).text("Volume")
                     ).changed();
                     if volume_alterado {
-                        let _ = self.player.volume(self.volume.round() as u8);
+                        if self.player.esta_ativo() {
+                            if let Err(erro) = self.player.volume(self.volume.round().clamp(0.0, 100.0) as u8) {
+                                self.status = format!("Volume salvo para a próxima reprodução: {erro}");
+                            }
+                        }
+                        if let Err(erro) = self.salvar_config_volume() {
+                            self.status = format!("Volume atualizado, mas não foi possível salvá-lo: {erro}");
+                        }
                     }
                 });
                 ui.label(RichText::new(&self.status).size(11.0).color(Color32::from_rgb(174,169,190)));
@@ -897,6 +926,9 @@ impl XenaTv {
                                 }
                             } else {
                                 self.status = "Volume padrão atualizado; será aplicado na próxima reprodução.".into();
+                            }
+                            if let Err(erro) = self.salvar_config_volume() {
+                                self.status = format!("Volume atualizado, mas não foi possível salvá-lo: {erro}");
                             }
                         }
                         ui.label(format!("Itens no catálogo: {}", self.catalogo.canais.len()));
