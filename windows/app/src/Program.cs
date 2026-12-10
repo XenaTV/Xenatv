@@ -1537,9 +1537,10 @@ namespace XenaTV.Windows
 
     internal sealed class CatalogCardGrid : ScrollableControl
     {
-        private const int CardWidth = 236;
-        private const int CardHeight = 358;
-        private const int Gap = 18;
+        private readonly int CardWidth;
+        private readonly int CardHeight;
+        private readonly int PosterHeight;
+        private readonly int Gap;
         private IList<CatalogItem> _items = new List<CatalogItem>();
         private readonly Dictionary<string, Image> _artwork = new Dictionary<string, Image>(StringComparer.Ordinal);
         private readonly HashSet<string> _artworkPending = new HashSet<string>(StringComparer.Ordinal);
@@ -1556,8 +1557,14 @@ namespace XenaTV.Windows
             set { _items = value ?? new List<CatalogItem>(); _selectedIndex = -1; _hoverIndex = -1; UpdateScrollExtent(); Invalidate(); }
         }
 
-        public CatalogCardGrid()
+        public CatalogCardGrid() : this(236, 358, 258, 18) { }
+
+        public CatalogCardGrid(int cardWidth, int cardHeight, int posterHeight, int gap)
         {
+            CardWidth = Math.Max(145, cardWidth);
+            CardHeight = Math.Max(220, cardHeight);
+            PosterHeight = Math.Max(130, Math.Min(posterHeight, CardHeight - 85));
+            Gap = Math.Max(8, gap);
             AutoScroll = true;
             BackColor = Color.FromArgb(12, 10, 18);
             Padding = new Padding(14, 14, 14, 18);
@@ -1633,8 +1640,8 @@ namespace XenaTV.Windows
 
         private void DrawCard(Graphics graphics, Rectangle bounds, CatalogItem item, bool selected, bool hovered)
         {
-            Rectangle poster = new Rectangle(bounds.X + 1, bounds.Y + 1, bounds.Width - 2, 258);
-            Rectangle information = new Rectangle(bounds.X + 1, bounds.Y + 263, bounds.Width - 2, bounds.Height - 264);
+            Rectangle poster = new Rectangle(bounds.X + 1, bounds.Y + 1, bounds.Width - 2, Math.Min(PosterHeight, bounds.Height - 86));
+            Rectangle information = new Rectangle(bounds.X + 1, poster.Bottom + 5, bounds.Width - 2, Math.Max(1, bounds.Bottom - poster.Bottom - 6));
             Color accent = TypeColor(item.Type);
             using (GraphicsPath path = Rounded(bounds, 13))
             using (LinearGradientBrush cardFill = new LinearGradientBrush(bounds, Color.FromArgb(30, 26, 39), Color.FromArgb(18, 16, 25), 90F))
@@ -2024,7 +2031,7 @@ namespace XenaTV.Windows
         private Label _homeHeroSubtitle;
         private FlowLayoutPanel _homeEpisodeList;
         private Label _homeResumeText;
-        private CatalogCardGrid _homeRecommendations = new CatalogCardGrid();
+        private CatalogCardGrid _homeRecommendations = new CatalogCardGrid(170, 320, 215, 14);
         private CatalogItem _homeFeaturedItem;
         private Image _homeBannerImage;
         private TableLayoutPanel _guideHost;
@@ -2417,8 +2424,8 @@ namespace XenaTV.Windows
                 Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
                 BackColor = Color.FromArgb(9, 8, 18), Padding = new Padding(0, 7, 5, 7)
             };
-            right.RowStyles.Add(new RowStyle(SizeType.Percent, 64F));
-            right.RowStyles.Add(new RowStyle(SizeType.Percent, 36F));
+            right.RowStyles.Add(new RowStyle(SizeType.Percent, 55F));
+            right.RowStyles.Add(new RowStyle(SizeType.Percent, 45F));
             home.Controls.Add(right, 1, 0);
 
             Panel hero = new Panel {
@@ -2603,7 +2610,7 @@ namespace XenaTV.Windows
 
             List<CatalogItem> recommendations = media
                 .Where(item => _homeFeaturedItem == null || !String.Equals(ChannelGuideRules.Key(item), ChannelGuideRules.Key(_homeFeaturedItem), StringComparison.Ordinal))
-                .Take(6).ToList();
+                .Take(4).ToList();
             _homeRecommendations.Items = recommendations;
             if (_homeHeroPanel != null) _homeHeroPanel.Invalidate();
         }
