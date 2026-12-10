@@ -101,12 +101,13 @@ impl XenaTv {
     fn registrar_recente(&mut self, indice: usize) {
         if let Some(canal) = self.catalogo.canais.get(indice) {
             let url = canal.url.clone();
+            let nome = canal.nome.clone();
             self.recentes.retain(|item| item != &url);
             self.recentes.insert(0, url);
             self.recentes.truncate(40);
             self.selecionado = Some(indice);
+            self.status = format!("Canal selecionado: {nome}. O mecanismo de reprodução ainda está sendo integrado.");
             self.salvar_estado();
-            self.status = format!("Canal selecionado: {}. O mecanismo de reprodução ainda está sendo integrado.", canal.nome);
         }
     }
 
