@@ -159,11 +159,11 @@ fn parece_url_de_stream(line: &str) -> bool {
 }
 
 fn nome_de_url(url: &str) -> Option<String> {
-    let sem_query = url.split(['?', '#']).next().unwrap_or(url);
+    let sem_query = url.split(|c| c == '?' || c == '#').next().unwrap_or(url);
     let ultimo = sem_query.trim_end_matches('/').rsplit('/').next()?.trim();
     if ultimo.is_empty() { return None; }
     let nome = ultimo.rsplit_once('.').map(|(base, _)| base).unwrap_or(ultimo);
-    (!nome.is_empty()).then(|| nome.replace(['_', '-'], " "))
+    (!nome.is_empty()).then(|| nome.replace('_', " ").replace('-', " "))
 }
 
 /// Divide a linha EXTINF na primeira vírgula que esteja fora de aspas.
