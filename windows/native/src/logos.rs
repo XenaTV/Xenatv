@@ -10,6 +10,7 @@ use std::{
 const MAX_BYTES: u64 = 3 * 1024 * 1024;
 const MAX_TEXTURA: usize = 256;
 const MAX_PEDENTES: usize = 96;
+const MAX_FALHAS_MEMORIZADAS: usize = 512;
 
 type Resultado = (String, Result<ColorImage, ()>);
 
@@ -72,8 +73,12 @@ impl Default for LogoCache {
 impl LogoCache {
     pub fn solicitar(&mut self, endereco: &str) {
         let endereco = endereco.trim();
+        let Ok(url) = reqwest::Url::parse(endereco) else { return; };
         if endereco.len() > 2048
-            || !(endereco.starts_with("https://") || endereco.starts_with("http://"))
+            || !matches!(url.scheme(), "https" | "http")
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
             || self.texturas.contains_key(endereco)
             || self.pendentes.contains(endereco)
             || self.pendentes.len() >= MAX_PEDENTES
@@ -126,10 +131,14 @@ impl LogoCache {
                 }
                 Ok((endereco, Err(()))) => {
                     self.pendentes.remove(&endereco);
-                    self.falhas.insert(endereco, Instant::now());
+                    self.memorizar_falha(endereco);
                 }
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
+        }
+
+        if !self.pendentes.is_empty() {
+            contexto.request_repaint_after(Duration::from_millis(160));
         }
     }
 }
