@@ -1,6 +1,7 @@
 use std::{
     path::PathBuf,
     process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
     thread,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -8,11 +9,12 @@ use std::{
 pub struct MpvPlayer {
     child: Option<Child>,
     pipe: Option<String>,
+    ultimo_erro: Arc<Mutex<Option<String>>>,
 }
 
 impl Default for MpvPlayer {
     fn default() -> Self {
-        Self { child: None, pipe: None }
+        Self { child: None, pipe: None, ultimo_erro: Arc::new(Mutex::new(None)) }
     }
 }
 
@@ -96,11 +98,20 @@ impl MpvPlayer {
         self.garantir_iniciado()?;
         let pipe = self.pipe.clone().ok_or_else(|| "Canal IPC do mpv indisponível.".to_string())?;
         let url = url.to_string();
+        let ultimo_erro = Arc::clone(&self.ultimo_erro);
+        if let Ok(mut erro) = ultimo_erro.lock() { *erro = None; }
         thread::spawn(move || {
-            let _ = enviar_comando(&pipe, serde_json::json!({"command": ["set_property", "volume", 85]}));
-            let _ = enviar_comando(&pipe, serde_json::json!({"command": ["loadfile", url, "replace"]}));
+            let resultado = enviar_comando(&pipe, serde_json::json!({"command": ["set_property", "volume", 85]}))
+                .and_then(|_| enviar_comando(&pipe, serde_json::json!({"command": ["loadfile", url, "replace"]})));
+            if let Err(mensagem) = resultado {
+                if let Ok(mut erro) = ultimo_erro.lock() { *erro = Some(mensagem); }
+            }
         });
         Ok(())
+    }
+
+    pub fn take_error(&self) -> Option<String> {
+        self.ultimo_erro.lock().ok().and_then(|mut erro| erro.take())
     }
 
     pub fn alternar_pause(&self) -> Result<(), String> {
