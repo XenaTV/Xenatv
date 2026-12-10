@@ -26,7 +26,7 @@ jobs:
           workspaces: windows/native
       - name: Run catalog tests
         working-directory: windows/native
-        run: cargo test --locked
+        run: cargo test
       - name: Check Windows native application
         working-directory: windows/native
-        run: cargo check --locked
+        run: cargo check
