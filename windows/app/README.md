@@ -17,7 +17,7 @@ O comando usa somente o compilador C# do .NET Framework presente no Windows. Ant
 ## Requisitos
 
 - Windows 11 x64 com .NET Framework 4.8 ou posterior.
-- VLC 64-bit instalado em C:\Program Files\VideoLAN\VLC para ativar reprodução.
+- VLC 64-bit instalado no Windows para ativar reprodução. O aplicativo procura o VLC na pasta padrão, em instalações registradas no Windows, em `assets/VLC` ao lado do executável, ou no diretório indicado por `VLC_HOME`/`XENATV_VLC_DIR`.
 - O aplicativo é um pacote portátil local, não um instalador MSI.
 - A PoC não inclui nem redistribui as DLLs/plugins do VLC; o runtime precisa existir no equipamento.
 
@@ -34,6 +34,8 @@ O comando usa somente o compilador C# do .NET Framework presente no Windows. Ant
 - Clique com o botão direito em um cartão para reclassificar manualmente como TV ao vivo, filme ou episódio/série; a classificação é persistida sem alterar URL, fonte ou cabeçalhos.
 - Duplo clique ou Enter reproduz item selecionável no player LibVLC integrado.
 - User-Agent e Referer opcionais para fonte M3U; opções EXT-XVLCOPT conhecidas são aplicadas por mídia.
+- Requisições HTTPS habilitam TLS 1.2 no .NET Framework, preservando os protocolos já permitidos pelo sistema.
+- A navegação do Windows usa o ícone oficial XenaTV, símbolos por seção e etiquetas visuais para plataformas reconhecidas no nome/categoria do item.
 - Importação é preparada em memória e só substitui os itens daquela fonte depois de receber e persistir o catálogo completo. Falha conserva o catálogo anterior.
 - Fontes, endereços, credenciais e URLs de streams são salvos com DPAPI para a conta atual do Windows em %LOCALAPPDATA%\XenaTV\Windows\state.dpapi. O formato atual grava itens em blocos criptografados de 5.000 registros para reduzir picos de memória; arquivos DPAPI do formato anterior continuam sendo lidos.
 - Itens M3U cuja classe não puder ser inferida vão para Todos como “Revisar tipo”; a regra heurística não presume que qualquer link seja filme ou canal. Use o menu do botão direito para corrigir a classificação manualmente.
