@@ -252,100 +252,6 @@ fn interpretar_volume_configurado(texto: &str) -> Option<u8> {
     (valor <= 100).then_some(valor)
 }
 
-fn ler_arquivo_estado(path: &std::path::Path) -> Result<String, String> {
-    let bytes = std::fs::read(path)
-        .map_err(|_| "Não foi possível ler o arquivo de estado protegido.".to_string())?;
-    if !bytes.starts_with(ESTADO_MAGIC) {
-        return Err("O arquivo de estado protegido tem um formato desconhecido.".into());
-    }
-
-    #[cfg(windows)]
-    {
-        let plano = windows_dpapi::decrypt_data(
-            &bytes[ESTADO_MAGIC.len()..],
-            windows_dpapi::Scope::User,
-            None,
-        ).map_err(|_| "O Windows não conseguiu abrir o estado protegido deste usuário.".to_string())?;
-        String::from_utf8(plano)
-            .map_err(|_| "O estado protegido contém dados inválidos.".to_string())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = bytes;
-        Err("A leitura de estado DPAPI está disponível somente no Windows.".into())
-    }
-}
-
-fn ler_estado_protegido(path: &std::path::Path) -> (Option<String>, bool) {
-    let backup = path.with_extension("bak");
-    let candidatos = [path.to_path_buf(), backup];
-    let mut encontrou_arquivo = false;
-
-    for candidato in candidatos {
-        if !candidato.exists() {
-            continue;
-        }
-        encontrou_arquivo = true;
-        if let Ok(texto) = ler_arquivo_estado(&candidato) {
-            return (Some(texto), false);
-        }
-    }
-
-    (None, encontrou_arquivo)
-}
-
-fn gravar_estado_protegido(path: &std::path::Path, texto: &str) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        if let Some(pasta) = path.parent() {
-            std::fs::create_dir_all(pasta)
-                .map_err(|_| "Não foi possível criar a pasta do estado protegido.".to_string())?;
-        }
-        let protegido = windows_dpapi::encrypt_data(
-            texto.as_bytes(),
-            windows_dpapi::Scope::User,
-            None,
-        ).map_err(|_| "O Windows não conseguiu proteger os dados locais.".to_string())?;
-        let mut bytes = ESTADO_MAGIC.to_vec();
-        bytes.extend_from_slice(&protegido);
-
-        let temporario = path.with_extension("tmp");
-        let backup = path.with_extension("bak");
-        std::fs::write(&temporario, bytes)
-            .map_err(|_| "Falha ao gravar o novo estado protegido.".to_string())?;
-
-        if path.exists() {
-            if backup.exists() {
-                std::fs::remove_file(&backup)
-                    .map_err(|_| "Falha ao preparar a cópia de segurança do estado.".to_string())?;
-            }
-            if let Err(erro) = std::fs::rename(path, &backup) {
-                let _ = std::fs::remove_file(&temporario);
-                return Err(format!("Falha ao preservar o estado anterior: {erro}"));
-            }
-        }
-
-        if let Err(erro) = std::fs::rename(&temporario, path) {
-            if backup.exists() {
-                let _ = std::fs::rename(&backup, path);
-            }
-            let _ = std::fs::remove_file(&temporario);
-            return Err(format!("Falha ao finalizar o novo estado protegido: {erro}"));
-        }
-
-        // O novo arquivo já está no lugar; a cópia antiga pode ser removida.
-        if backup.exists() {
-            let _ = std::fs::remove_file(&backup);
-        }
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (path, texto);
-        Err("A proteção de estado DPAPI está disponível somente no Windows.".into())
-    }
-}
-
 struct XenaTv {
     catalogo: catalogo::Catalogo,
     pastas_cache: Arc<Vec<(String, usize)>>,
@@ -1535,6 +1441,8 @@ mod dpapi_tests {
 
         let _ = std::fs::remove_file(caminho);
         let _ = std::fs::remove_file(backup);
+    }
+
     #[test]
     fn estado_legado_dpapi_e_migrado_para_aes_gcm_com_chave_dpapi() {
         let caminho = std::env::temp_dir().join(format!(
@@ -1567,9 +1475,7 @@ mod dpapi_tests {
         let _ = std::fs::remove_file(caminho.with_extension("bak"));
         let _ = std::fs::remove_file(caminho.with_extension("tmp"));
     }
-    }
 }
-
 
 #[cfg(test)]
 mod catalog_cache_tests {
