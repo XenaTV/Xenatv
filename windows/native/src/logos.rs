@@ -151,10 +151,11 @@ fn baixar_logo(cliente: &Client, endereco: &str) -> Result<ColorImage, ()> {
         return Err(());
     }
 
-    let leitor = image::ImageReader::new(std::io::Cursor::new(bytes))
+    let dimensoes = image::ImageReader::new(std::io::Cursor::new(bytes.as_slice()))
         .with_guessed_format()
+        .map_err(|_| ())?
+        .into_dimensions()
         .map_err(|_| ())?;
-    let dimensoes = leitor.into_dimensions().map_err(|_| ())?;
     if dimensoes.0 == 0 || dimensoes.1 == 0
         || dimensoes.0 > 4096 || dimensoes.1 > 4096
         || (dimensoes.0 as u64 * dimensoes.1 as u64) > 16_000_000
@@ -164,7 +165,8 @@ fn baixar_logo(cliente: &Client, endereco: &str) -> Result<ColorImage, ()> {
 
     // A dimensão foi validada antes da alocação completa. Reduz logos grandes
     // para uma miniatura uniforme, evitando texturas de tamanho desnecessário.
-    let imagem = image::load_from_memory(&std::fs::read_to_string("/dev/null").unwrap_or_default().into_bytes()).ok();
-    let _ = imagem;
-    Err(())
+    let imagem = image::load_from_memory(&bytes).map_err(|_| ())?;
+    let miniatura = imagem.thumbnail(128, 128).to_rgba8();
+    let tamanho = [miniatura.width() as usize, miniatura.height() as usize];
+    Ok(ColorImage::from_rgba_unmultiplied(tamanho, miniatura.as_raw()))
 }
