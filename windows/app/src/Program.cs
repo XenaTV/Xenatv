@@ -3641,7 +3641,9 @@ namespace XenaTV.Windows
             if (now - _lastResumeUiRefreshUtcTicks >= TimeSpan.FromSeconds(5).Ticks)
             {
                 _lastResumeUiRefreshUtcTicks = now;
-                if (_section == "Home") RefreshHomeDashboard();
+                // Progress changes only affect Continue Watching; avoid rebuilding the hero,
+                // episode list and recommendation cards on every five-second player tick.
+                if (_section == "Home") RefreshHomeResumeList(_visible);
             }
         }
 
