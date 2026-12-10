@@ -17,7 +17,7 @@ O comando usa somente o compilador C# do .NET Framework presente no Windows. Ant
 ## Requisitos
 
 - Windows 11 x64 com .NET Framework 4.8 ou posterior.
-- VLC 64-bit instalado no Windows para ativar reprodução. O aplicativo procura o VLC na pasta padrão, em instalações registradas no Windows, em `assets/VLC` ao lado do executável, ou no diretório indicado por `VLC_HOME`/`XENATV_VLC_DIR`.
+- VLC 64-bit instalado no Windows para ativar reprodução. O aplicativo procura o VLC na pasta padrão, em instalações registradas no Windows, na pasta `VLC` ao lado do executável, ou no diretório indicado por `VLC_HOME`/`XENATV_VLC_DIR`.
 - O aplicativo é um pacote portátil local, não um instalador MSI.
 - A PoC não inclui nem redistribui as DLLs/plugins do VLC; o runtime precisa existir no equipamento.
 
