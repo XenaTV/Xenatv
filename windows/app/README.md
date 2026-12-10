@@ -37,7 +37,8 @@ O comando usa somente o compilador C# do .NET Framework presente no Windows. Ant
 - A retomada de filmes e episódios preserva o ponto salvo enquanto o LibVLC ainda não confirma que a busca temporal foi aplicada; se uma fonte não aceitar seek, o checkpoint anterior não é imediatamente sobrescrito.
 - Cartões de catálogo usam transição suave de hover; capas têm cache limitado e falhas de imagem entram em intervalo de espera antes de nova tentativa.
 - Guia Inteligente com categorias, favoritos e recentes persistidos, busca e logos carregados em segundo plano.
-- EPG XMLTV opcional: informe a URL XMLTV nos formulários M3U por endereço ou Xtream, ou deixe que o aplicativo detecte `url-tvg`, `x-tvg-url`, `tvg-url` ou `epg-url` no cabeçalho M3U. O Guia mostra programa atual e próximo quando o `tvg-id` do canal corresponde ao `channel` do XMLTV.
+- EPG XMLTV opcional: informe a URL XMLTV nos formulários M3U por endereço ou Xtream, ou deixe que o aplicativo detecte `url-tvg`, `x-tvg-url`, `tvg-url` ou `epg-url` no cabeçalho M3U. O Guia mostra programa atual e próximo quando o identificador do canal corresponde ao atributo `channel` do XMLTV: `tvg-id` para M3U e `epg_channel_id` para Xtream.
+- Cache de logos do Guia Inteligente limitado a 256 capas; cartões sem logo compartilham placeholders por inicial.
 - User-Agent e Referer opcionais para fonte M3U; opções EXT-XVLCOPT conhecidas são aplicadas por mídia.
 - Requisições HTTPS habilitam TLS 1.2 no .NET Framework, preservando os protocolos já permitidos pelo sistema.
 - A navegação do Windows usa o ícone oficial XenaTV, símbolos por seção e etiquetas visuais para plataformas reconhecidas no nome/categoria do item.
