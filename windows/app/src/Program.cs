@@ -1951,9 +1951,32 @@ namespace XenaTV.Windows
 
         private Button StyledButton(string text, bool primary)
         {
-            Button button = new Button { Text = text, Height = 40, Margin = new Padding(2, 2, 2, 8), FlatStyle = FlatStyle.Flat, ForeColor = Color.FromArgb(242, 238, 249), BackColor = primary ? Color.FromArgb(79, 53, 117) : Color.FromArgb(29, 25, 39), Font = new Font("Segoe UI Semibold", 8.5F, FontStyle.Bold), Cursor = Cursors.Hand };
-            button.FlatAppearance.BorderColor = primary ? Color.FromArgb(132, 92, 184) : Color.FromArgb(57, 49, 70);
-            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(55, 42, 75);
+            Button button = new Button {
+                Text = text, Height = 42, Margin = new Padding(3, 3, 3, 9),
+                FlatStyle = FlatStyle.Flat, ForeColor = Color.FromArgb(242, 238, 249),
+                BackColor = primary ? Color.FromArgb(91, 61, 133) : Color.FromArgb(27, 24, 36),
+                Font = new Font("Segoe UI Semibold", 8.5F, FontStyle.Bold), Cursor = Cursors.Hand
+            };
+            button.FlatAppearance.BorderSize = 0;
+            button.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(111, 76, 157) : Color.FromArgb(47, 39, 61);
+            button.FlatAppearance.MouseDownBackColor = Color.FromArgb(67, 49, 91);
+            Action applyRoundedShape = delegate {
+                if (button.Width < 2 || button.Height < 2) return;
+                GraphicsPath path = new GraphicsPath();
+                int radius = Math.Min(12, button.Height / 2);
+                int diameter = radius * 2;
+                path.AddArc(0, 0, diameter, diameter, 180, 90);
+                path.AddArc(button.Width - diameter, 0, diameter, diameter, 270, 90);
+                path.AddArc(button.Width - diameter, button.Height - diameter, diameter, diameter, 0, 90);
+                path.AddArc(0, button.Height - diameter, diameter, diameter, 90, 90);
+                path.CloseFigure();
+                Region previous = button.Region;
+                button.Region = new Region(path);
+                path.Dispose();
+                if (previous != null) previous.Dispose();
+            };
+            button.Resize += delegate { applyRoundedShape(); };
+            applyRoundedShape();
             return button;
         }
 
