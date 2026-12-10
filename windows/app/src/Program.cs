@@ -1404,10 +1404,10 @@ namespace XenaTV.Windows
                 state == null || state.FavoriteItemKeys == null ? Enumerable.Empty<string>() : state.FavoriteItemKeys,
                 StringComparer.Ordinal);
 
-            int index = 0;
+            int scannedCount = 0;
             foreach (CatalogItem item in channels)
             {
-                if ((index++ & 127) == 0) cancellationToken.ThrowIfCancellationRequested();
+                if ((scannedCount++ & 127) == 0) cancellationToken.ThrowIfCancellationRequested();
                 if (item == null) continue;
                 string key = Key(item);
                 if (String.Equals(selected, "Recentes", StringComparison.OrdinalIgnoreCase))
