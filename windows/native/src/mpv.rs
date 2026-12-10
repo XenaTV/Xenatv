@@ -8,14 +8,13 @@ use std::{
 
 pub struct MpvPlayer {
     child: Option<Child>,
-    pipe: Option<String>,
     comandos: Option<Sender<serde_json::Value>>,
     ultimo_erro: Arc<Mutex<Option<String>>>,
 }
 
 impl Default for MpvPlayer {
     fn default() -> Self {
-        Self { child: None, pipe: None, comandos: None, ultimo_erro: Arc::new(Mutex::new(None)) }
+        Self { child: None, comandos: None, ultimo_erro: Arc::new(Mutex::new(None)) }
     }
 }
 
@@ -48,7 +47,7 @@ impl MpvPlayer {
         if let Some(child) = self.child.as_mut() {
             match child.try_wait() {
                 Ok(None) => return Ok(()),
-                Ok(Some(_)) => { self.child = None; self.pipe = None; self.comandos = None; }
+                Ok(Some(_)) => { self.child = None; self.comandos = None; }
                 Err(erro) => return Err(format!("Não foi possível consultar o mpv: {erro}")),
             }
         }
@@ -79,7 +78,6 @@ impl MpvPlayer {
             .map_err(|erro| format!("Não foi possível iniciar o mpv: {erro}"))?;
 
         self.child = Some(child);
-        self.pipe = Some(pipe.clone());
 
         // Uma única fila serializa IPC e mantém pausa/volume fora da thread da UI.
         let (enviar, receber) = mpsc::channel::<serde_json::Value>();
@@ -104,16 +102,15 @@ impl MpvPlayer {
             .is_some();
         if encerrado {
             self.child = None;
-            self.pipe = None;
             self.comandos = None;
         }
         self.child.is_some()
     }
 
-    pub fn play(&mut self, url: &str) -> Result<(), String> {
+    pub fn play(&mut self, url: &str, volume: u8) -> Result<(), String> {
         self.garantir_iniciado()?;
         if let Ok(mut erro) = self.ultimo_erro.lock() { *erro = None; }
-        self.enviar(serde_json::json!({"command": ["set_property", "volume", 85]}))?;
+        self.enviar(serde_json::json!({"command": ["set_property", "volume", volume]}))?;
         self.enviar(serde_json::json!({"command": ["loadfile", url, "replace"]}))?;
         Ok(())
     }
