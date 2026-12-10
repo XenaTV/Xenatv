@@ -357,7 +357,6 @@ mod tests {
         assert_eq!(catalogo.canais.len(), 1);
         assert_eq!(catalogo.canais[0].grupo, "Notícias locais");
     }
-
     #[test]
     fn grupo_com_filmes_e_series_entra_nas_duas_pastas() {
         let m3u = "#EXTM3U\n#EXTINF:-1 group-title=\"Filmes e Séries\",Coleção\nhttps://video.invalid/colecao\n";
@@ -370,7 +369,6 @@ mod tests {
         assert_eq!(pastas.iter().find(|(nome, _)| nome == "Séries").unwrap().1, 1);
         assert_eq!(pastas.iter().find(|(nome, _)| nome == "Filmes e Séries").unwrap().1, 1);
     }
-
     #[test]
     fn aceita_extgrp_e_tvg_name_quando_nome_de_exibicao_falta() {
         let m3u = "#EXTM3U\n#EXTINF:-1 tvg-name=\"Canal de teste\"\n#EXTGRP:Notícias locais\nhttps://video.invalid/teste\n";
