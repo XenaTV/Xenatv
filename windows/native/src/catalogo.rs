@@ -179,20 +179,16 @@ impl Catalogo {
 
 /// Normaliza acentos comuns do português e caixa para tornar a busca tolerante.
 pub fn normalizar_busca(texto: &str) -> String {
-    texto.to_lowercase().chars().flat_map(|caractere| {
-        let substituto = match caractere {
-            'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' => "a",
-            'ç' => "c",
-            'é' | 'è' | 'ê' | 'ë' => "e",
-            'í' | 'ì' | 'î' | 'ï' => "i",
-            'ñ' => "n",
-            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => "o",
-            'ú' | 'ù' | 'û' | 'ü' => "u",
-            'ý' | 'ÿ' => "y",
-            'ß' => "ss",
-            _ => return caractere.to_string(),
-        };
-        substituto.to_string()
+    texto.to_lowercase().chars().map(|caractere| match caractere {
+        'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+        'ç' => 'c',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'í' | 'ì' | 'î' | 'ï' => 'i',
+        'ñ' => 'n',
+        'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+        'ú' | 'ù' | 'û' | 'ü' => 'u',
+        'ý' | 'ÿ' => 'y',
+        _ => caractere,
     }).collect()
 }
 
