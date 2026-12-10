@@ -368,9 +368,7 @@ impl XenaTv {
 
             let filtrados = base.into_iter().filter(|&i| {
                 let canal = &self.catalogo.canais[i];
-                busca.is_empty()
-                    || canal.nome.to_lowercase().contains(&busca)
-                    || canal.grupo.to_lowercase().contains(&busca)
+                busca.is_empty() || canal.texto_busca.contains(&busca)
             }).collect();
 
             self.indices_cache = Arc::new(filtrados);
