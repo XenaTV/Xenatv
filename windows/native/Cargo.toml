@@ -1,0 +1,30 @@
+[package]
+name = "xenatv-windows-native"
+version = "0.1.0"
+edition = "2021"
+description = "XenaTV Windows native TV interface"
+
+[dependencies]
+eframe = { version = "0.36", default-features = false, features = ["glow", "default_fonts"] }
+egui = "0.36"
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+aes-gcm = "0.10"
+rand = "0.8"
+zeroize = "1"
+reqwest = { version = "0.13.5", features = ["blocking"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+crossbeam-channel = "0.5"
+quick-xml = "0.42"
+flate2 = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-dpapi = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

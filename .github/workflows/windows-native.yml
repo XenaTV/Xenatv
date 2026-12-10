@@ -1,0 +1,43 @@
+name: XenaTV Windows Native CI
+
+concurrency:
+  group: windows-native-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+on:
+  pull_request:
+    branches: [main, windows-complete-polish]
+    paths:
+      - "windows/native/**"
+      - ".github/workflows/windows-native.yml"
+  workflow_dispatch:
+
+jobs:
+  windows-native:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows/native
+      - name: Run catalog tests
+        working-directory: windows/native
+        run: cargo test
+      - name: Check Windows native application
+        working-directory: windows/native
+        run: cargo check
+      - name: Build release executable
+        working-directory: windows/native
+        run: cargo build --release
+      - name: Upload experimental Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: XenaTV-Windows-Native-${{ github.sha }}
+          path: |
+            windows/native/target/release/xenatv-windows-native.exe
+            windows/native/README.md
+          if-no-files-found: error
+          retention-days: 14
