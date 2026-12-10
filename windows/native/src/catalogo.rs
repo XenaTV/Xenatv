@@ -378,6 +378,23 @@ mod tests {
         assert_eq!(pastas.iter().find(|(nome, _)| nome == "Filmes e Séries").unwrap().1, 1);
     }
     #[test]
+    fn combina_catalogos_sem_alterar_origem_ou_descartar_duplicados() {
+        let origem = Catalogo::from_m3u(
+            "#EXTM3U\\n#EXTINF:-1 group-title=\"Origem\",Canal\\nhttps://a.invalid/1\\n"
+        );
+        let novos = Catalogo::from_m3u(
+            "#EXTM3U\\n#EXTINF:-1 group-title=\"Origem\",Canal\\nhttps://a.invalid/2\\n"
+        );
+
+        let combinado = origem.combinado_com(&novos);
+        assert_eq!(origem.canais.len(), 1);
+        assert_eq!(novos.canais.len(), 1);
+        assert_eq!(combinado.canais.len(), 2);
+        assert_ne!(combinado.canais[0].url, combinado.canais[1].url);
+        assert_eq!(combinado.filtrar("Origem", "").len(), 2);
+    }
+
+    #[test]
     fn aceita_extgrp_e_tvg_name_quando_nome_de_exibicao_falta() {
         let m3u = "#EXTM3U\n#EXTINF:-1 tvg-name=\"Canal de teste\"\n#EXTGRP:Notícias locais\nhttps://video.invalid/teste\n";
         let catalogo = Catalogo::from_m3u(m3u);
