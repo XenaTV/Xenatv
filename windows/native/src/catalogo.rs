@@ -177,7 +177,11 @@ impl Catalogo {
                 }
             }
             for categoria in categorias {
-                *contagens.entry(categoria.into()).or_default() += 1;
+                // Se a pasta original já tiver o mesmo nome da categoria padrão,
+                // conte o item uma única vez, sem perder a pasta de origem.
+                if categoria != grupo {
+                    *contagens.entry(categoria.into()).or_default() += 1;
+                }
             }
         }
 
@@ -199,9 +203,9 @@ impl Catalogo {
         for indice in self.filtrar(categoria, "") {
             if let Some(canal) = self.canais.get(indice) {
                 let grupo = if canal.grupo.trim().is_empty() { "Outros" } else { canal.grupo.as_str() };
-                if !PASTAS_PADRAO.contains(&grupo) {
-                    *contagens.entry(grupo.to_string()).or_default() += 1;
-                }
+                // Todo group-title original permanece visível na coleção,
+                // inclusive quando seu nome coincide com uma pasta padrão.
+                *contagens.entry(grupo.to_string()).or_default() += 1;
             }
         }
         let mut pastas: Vec<_> = contagens.into_iter().collect();
@@ -671,6 +675,11 @@ https://a.invalid/serie\n\\
 #EXTINF:-1 group-title=\"Filmes e Séries | Coleção\",Misto\n\\
 https://a.invalid/misto\n";
         let catalogo = Catalogo::from_m3u(m3u);
+        assert_eq!(catalogo.canais.iter().map(|canal| canal.tipo).collect::<Vec<_>>(), vec![
+            TipoConteudo::Filme,
+            TipoConteudo::Episodio,
+            TipoConteudo::MidiaNaoClassificada,
+        ]);
         let filmes = catalogo.pastas_de_midia("Filmes");
         let series = catalogo.pastas_de_midia("Séries");
         let combinado = catalogo.pastas_de_midia("Filmes e Séries");
