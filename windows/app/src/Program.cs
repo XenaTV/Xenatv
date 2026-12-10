@@ -1063,6 +1063,30 @@ namespace XenaTV.Windows
 
     internal static class CatalogView
     {
+        // Older imports and third-party playlists may persist localized or differently-cased type names.
+        // Normalize only for display/filtering; never rewrite the user's stored catalog.
+        private static string CanonicalType(string type)
+        {
+            string value = (type ?? "").Trim().ToLowerInvariant();
+            if (value == "movie" || value == "movies" || value == "filme" || value == "filmes" ||
+                value == "vod" || value == "video" || value == "vídeo") return "Movie";
+            if (value == "series" || value == "série" || value == "séries" || value == "serie" ||
+                value == "seriado" || value == "seriados" || value == "tv series" || value == "show" || value == "shows") return "Series";
+            if (value == "episode" || value == "episódio" || value == "episódios" || value == "episodio" ||
+                value == "episodios" || value == "season") return "Episode";
+            if (value == "live" || value == "tv" || value == "canais" || value == "canal" ||
+                value == "ao vivo" || value == "ao-vivo") return "Live";
+            return type ?? "";
+        }
+
+        private static bool IsInSection(CatalogItem item, string section)
+        {
+            string type = CanonicalType(item.Type);
+            string normalizedSection = CanonicalType(section);
+            return section == "All" || type == normalizedSection ||
+                (normalizedSection == "Series" && type == "Episode" && String.IsNullOrEmpty(item.ParentId));
+        }
+
         public static List<CatalogItem> Filter(IList<CatalogItem> items, string section, string category, string query, CancellationToken cancellationToken, string focusedSeriesSourceId = null, string focusedSeriesId = null)
         {
             List<CatalogItem> result = new List<CatalogItem>();
@@ -1073,10 +1097,10 @@ namespace XenaTV.Windows
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (item == null) continue;
-                string type = item.Type ?? "";
+                string type = CanonicalType(item.Type);
                 string itemCategory = item.Category ?? "";
                 string name = item.Name ?? "";
-                bool inSection = section == "All" || type == section || (section == "Series" && type == "Episode" && String.IsNullOrEmpty(item.ParentId));
+                bool inSection = IsInSection(item, section);
                 if (!String.IsNullOrEmpty(focusedSeriesId))
                     inSection = type == "Episode" && String.Equals(item.SourceId, focusedSeriesSourceId, StringComparison.Ordinal) &&
                         String.Equals(item.ParentId, focusedSeriesId, StringComparison.Ordinal);
@@ -1106,9 +1130,9 @@ namespace XenaTV.Windows
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (item == null) continue;
-                string type = item.Type ?? "";
+                string type = CanonicalType(item.Type);
                 string category = item.Category ?? "";
-                bool inSection = section == "All" || type == section || (section == "Series" && type == "Episode" && String.IsNullOrEmpty(item.ParentId));
+                bool inSection = IsInSection(item, section);
                 if (!String.IsNullOrEmpty(focusedSeriesId))
                     inSection = type == "Episode" && String.Equals(item.SourceId, focusedSeriesSourceId, StringComparison.Ordinal) &&
                         String.Equals(item.ParentId, focusedSeriesId, StringComparison.Ordinal);
@@ -2709,6 +2733,19 @@ namespace XenaTV.Windows
                     "categorias do diretório usam somente episódios da série aberta", ref failures);
                 Check(CatalogView.Filter(viewItems, "Movie", "Ação", "filme", CancellationToken.None).Count == 1,
                     "busca e categoria combinam sem misturar tipos", ref failures);
+                List<CatalogItem> legacyTypeItems = new List<CatalogItem> {
+                    new CatalogItem { Name = "Filme legado", Type = "FILMES", Category = "Ação" },
+                    new CatalogItem { Name = "Série legada", Type = "séries", Category = "Drama" },
+                    new CatalogItem { Name = "Episódio legado", Type = "episódios", Category = "Drama" },
+                    new CatalogItem { Name = "Canal legado", Type = "CANAIS", Category = "Esportes" }
+                };
+                Check(CatalogView.Filter(legacyTypeItems, "Movie", "", "", CancellationToken.None).Count == 1,
+                    "filtro de Filmes reconhece tipos legados/localizados", ref failures);
+                Check(CatalogView.Filter(legacyTypeItems, "Series", "", "", CancellationToken.None).Count == 2,
+                    "filtro de Séries reconhece pastas e episódios legados/localizados", ref failures);
+                Check(CatalogView.Categories(legacyTypeItems, "Movie", CancellationToken.None).SequenceEqual(new[] { "Ação" }) &&
+                    CatalogView.Categories(legacyTypeItems, "Series", CancellationToken.None).SequenceEqual(new[] { "Drama" }),
+                    "categorias acompanham tipos legados/localizados", ref failures);
                 Check(CatalogView.Categories(viewItems, "Series", CancellationToken.None).SequenceEqual(new[] { "Drama" }),
                     "categorias de Séries correspondem às pastas de primeiro nível", ref failures);
                 Check(CatalogView.ResolveCategory(new[] { "Ação", "Drama" }, "Esportes") == "",
