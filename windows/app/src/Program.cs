@@ -3279,6 +3279,17 @@ namespace XenaTV.Windows
                 ?? media.FirstOrDefault();
         }
 
+        internal static List<CatalogItem> SelectLatestEpisodes(IEnumerable<CatalogItem> mediaItems)
+        {
+            return (mediaItems ?? Enumerable.Empty<CatalogItem>())
+                .Where(item => item != null && item.Type == "Episode")
+                .OrderByDescending(item => item.Season)
+                .ThenByDescending(item => item.Episode)
+                .ThenBy(item => item.Name ?? "", StringComparer.OrdinalIgnoreCase)
+                .Take(3)
+                .ToList();
+        }
+
         private void RefreshHomeDashboard()
         {
             if (_homeHost == null || _state == null || _closing) return;
@@ -3296,7 +3307,7 @@ namespace XenaTV.Windows
 
             _homeEpisodeList.SuspendLayout();
             _homeEpisodeList.Controls.Clear();
-            List<CatalogItem> episodes = media.Where(item => item.Type == "Episode").Take(3).ToList();
+            List<CatalogItem> episodes = SelectLatestEpisodes(media);
             if (episodes.Count == 0) {
                 Label empty = new Label {
                     Text = "Os episódios da sua lista aparecerão aqui.",
@@ -4986,6 +4997,12 @@ namespace XenaTV.Windows
                     "destaque da Home prioriza o título assistido mais recentemente", ref failures);
                 Check(MainForm.SelectFeaturedItem(new[] { featureMovie, featureEpisode, featureSeries }, featureMovie, featureProgress) == featureMovie,
                     "destaque da Home prioriza o título que está em reprodução", ref failures);
+                CatalogItem latestEpisode = new CatalogItem { Id = "ep-new", Type = "Episode", Season = 2, Episode = 3, Name = "S02E03" };
+                CatalogItem olderEpisode = new CatalogItem { Id = "ep-old", Type = "Episode", Season = 1, Episode = 9, Name = "S01E09" };
+                CatalogItem middleEpisode = new CatalogItem { Id = "ep-mid", Type = "Episode", Season = 2, Episode = 2, Name = "S02E02" };
+                List<CatalogItem> latestEpisodes = MainForm.SelectLatestEpisodes(new[] { olderEpisode, middleEpisode, latestEpisode, featureMovie });
+                Check(latestEpisodes.Count == 3 && latestEpisodes[0] == latestEpisode && latestEpisodes[1] == middleEpisode,
+                    "novos episódios da Home priorizam temporada e episódio mais recentes", ref failures);
                 AppState testState = new AppState();
                 testState.Sources.Add(new Source {
                     Id = "fake", Name = "Fonte fictícia", Secret = "senha-falsa",
