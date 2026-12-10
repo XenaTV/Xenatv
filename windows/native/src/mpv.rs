@@ -129,13 +129,37 @@ impl MpvPlayer {
         self.child.is_some()
     }
 
-    pub fn play(&mut self, url: &str, volume: u8) -> Result<(), String> {
+    pub fn play(&mut self, url: &str, volume: u8, modo_video: &str) -> Result<(), String> {
         self.garantir_iniciado()?;
         if let Ok(mut erro) = self.ultimo_erro.lock() { *erro = None; }
         self.enviar(serde_json::json!({"command": ["set_property", "volume", volume]}))?;
         self.enviar(serde_json::json!({"command": ["set_property", "pause", false]}))?;
+        self.definir_modo_video(modo_video)?;
         self.enviar(serde_json::json!({"command": ["loadfile", url, "replace"]}))?;
         Ok(())
+    }
+
+    /// Ajusta o enquadramento sem deformar a proporção do conteúdo.
+    pub fn definir_modo_video(&self, modo: &str) -> Result<(), String> {
+        let (panscan, video_unscaled) = match modo {
+            "Preencher" => (1.0, "no"),
+            "Original" => (0.0, "downscale-big"),
+            _ => (0.0, "no"),
+        };
+        self.enviar(serde_json::json!({"command": ["set_property", "video-unscaled", video_unscaled]}))?;
+        self.enviar(serde_json::json!({"command": ["set_property", "panscan", panscan]}))
+    }
+
+    pub fn proxima_faixa_audio(&self) -> Result<(), String> {
+        self.enviar(serde_json::json!({"command": ["cycle", "audio"]}))
+    }
+
+    pub fn proxima_faixa_legenda(&self) -> Result<(), String> {
+        self.enviar(serde_json::json!({"command": ["cycle", "sub"]}))
+    }
+
+    pub fn alternar_legendas(&self) -> Result<(), String> {
+        self.enviar(serde_json::json!({"command": ["cycle", "sub-visibility"]}))
     }
 
     pub fn take_error(&self) -> Option<String> {
