@@ -38,7 +38,8 @@ O comando usa somente o compilador C# do .NET Framework presente no Windows. Ant
 - A retomada de filmes e episódios preserva o ponto salvo enquanto o LibVLC ainda não confirma que a busca temporal foi aplicada; se uma fonte não aceitar seek, o checkpoint anterior não é imediatamente sobrescrito.
 - A Home destaca primeiro o título em reprodução, depois o filme/episódio assistido mais recentemente; a lista de novos episódios prioriza temporada e episódio mais recentes. A troca do destaque tem uma transição breve.
 - Navegação entre seções e cartões de catálogo usam transições suaves; capas têm cache limitado e falhas de imagem entram em intervalo de espera antes de nova tentativa.
-- Guia Inteligente com categorias, favoritos e recentes persistidos, busca e logos carregados em segundo plano.
+- Guia Inteligente de TV ao vivo em modo imersivo de tela cheia: o vídeo ocupa a tela inteira e o navegador de grupos/canais fica em um painel lateral flutuante com aparência de vidro escuro translúcido. O cabeçalho e a navegação principal ficam ocultos durante o modo TV. Use “Voltar” ou Esc para retornar à Home; F11 ou duplo clique no vídeo mostra/oculta o painel lateral.
+- O painel de TV mantém categorias, favoritos e recentes persistidos, pesquisa, carregamento incremental de canais e logos em segundo plano.
 - EPG XMLTV opcional: informe a URL XMLTV nos formulários M3U por endereço ou Xtream, ou deixe que o aplicativo detecte `url-tvg`, `x-tvg-url`, `tvg-url` ou `epg-url` no cabeçalho M3U. O Guia mostra programa atual e próximo quando o identificador do canal corresponde ao atributo `channel` do XMLTV: `tvg-id` para M3U e `epg_channel_id` para Xtream.
 - Cache de logos do Guia Inteligente limitado a 256 capas; cartões sem logo compartilham placeholders por inicial.
 - User-Agent e Referer opcionais para fonte M3U; opções EXT-XVLCOPT conhecidas são aplicadas por mídia.
