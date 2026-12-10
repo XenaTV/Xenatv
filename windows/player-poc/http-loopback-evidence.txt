@@ -1,0 +1,16 @@
+XenaTV Windows PoC — one-shot loopback transport probe
+Date: 2026-12-09
+
+Server process: Node.js running work/player-poc/server.mjs hidden, no elevation.
+Server binding observed on stdout: http://127.0.0.1:4178/health
+Server stdout: http-loopback.stdout.log
+Server stderr: http-loopback.stderr.log (empty)
+Client: Node built-in node:http, direct request, agent disabled.
+Target: GET http://127.0.0.1:4178/health
+Client result: code=EACCES; syscall=connect; address=127.0.0.1; port=4178; message="connect EACCES 127.0.0.1:4178"
+No HTTP response was received. Consequently, request headers were not delivered to the PoC server and LibVLC custom-header behavior could not be tested over HTTP in this sandbox.
+
+Interpretation: the server launched and reported its loopback endpoint; the client connect operation was denied before HTTP exchange. This is consistent with sandbox socket policy. The probe does not identify Windows Firewall state or the internal sandbox enforcement mechanism.
+
+Safety: one localhost-only connection attempt; no elevated process, no permission escalation, no firewall or sandbox change, no external host, no IPTV endpoint, no real credentials. Server process was stopped after the attempt.
+

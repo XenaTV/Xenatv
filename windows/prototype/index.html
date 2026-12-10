@@ -1,0 +1,623 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090b13">
+  <meta name="description" content="Prévia visual local do conceito XenaTV para Windows.">
+  <title>XenaTV — conceito Windows</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #090b13;
+      --panel: #121721;
+      --panel2: #181f2b;
+      --border: #2a3445;
+      --ink: #f5f7fc;
+      --muted: #9faec1;
+      --mint: #74ecc8;
+      --violet: #a497ff;
+      --warm: #ffc978;
+      --shadow: 0 24px 80px #0009;
+      --sidebar-width: 248px;
+      font-family: Inter, "Segoe UI", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; background: var(--bg); }
+    body {
+      min-width: 320px;
+      margin: 0;
+      color: var(--ink);
+      background:
+        radial-gradient(800px 520px at 75% -15%, #32245a40, transparent 70%),
+        radial-gradient(660px 480px at 5% 70%, #153c3230, transparent 72%),
+        var(--bg);
+      letter-spacing: .005em;
+    }
+    button, input { font: inherit; }
+    button { color: inherit; }
+    button:focus-visible, input:focus-visible, a:focus-visible {
+      outline: 2px solid var(--mint);
+      outline-offset: 3px;
+    }
+    .app-shell { min-height: 100vh; }
+    .sidebar {
+      position: fixed;
+      z-index: 5;
+      inset: 0 auto 0 0;
+      display: flex;
+      width: var(--sidebar-width);
+      flex-direction: column;
+      padding: 24px 17px 18px;
+      border-right: 1px solid #ffffff0b;
+      background: linear-gradient(180deg, #0c1019f2, #0b0e16e8 78%, #0c1119f2);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 4px 9px 28px;
+    }
+    .brand-mark {
+      width: 43px;
+      height: 43px;
+      border-radius: 13px;
+      box-shadow: 0 8px 24px #7f54ff25;
+    }
+    .brand-name { font-size: 21px; font-weight: 750; letter-spacing: -.04em; }
+    .brand-name span { color: var(--mint); }
+    .brand-caption { display: block; margin-top: 2px; color: #8792a5; font-size: 10px; letter-spacing: .16em; text-transform: uppercase; }
+    .nav-label { padding: 8px 12px 9px; color: #778396; font-size: 10px; font-weight: 700; letter-spacing: .15em; text-transform: uppercase; }
+    .nav-list { display: grid; gap: 5px; }
+    .nav-link {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      gap: 13px;
+      padding: 12px 13px;
+      border: 1px solid transparent;
+      border-radius: 13px;
+      color: #aeb8c8;
+      background: transparent;
+      cursor: pointer;
+      text-align: left;
+      transition: background .18s ease, color .18s ease, border-color .18s ease, transform .18s ease;
+    }
+    .nav-link:hover { color: var(--ink); background: #ffffff0b; transform: translateX(2px); }
+    .nav-link.active {
+      color: #fff;
+      border-color: #a497ff20;
+      background: linear-gradient(90deg, #a497ff1b, #74ecc808);
+      box-shadow: inset 2px 0 0 var(--violet);
+    }
+    .nav-icon { width: 20px; color: #9ca9bb; font-size: 18px; text-align: center; }
+    .nav-link.active .nav-icon { color: var(--mint); }
+    .nav-text { font-size: 13px; font-weight: 550; }
+    .nav-count { margin-left: auto; color: #8995a7; font-size: 11px; }
+    .sidebar-spacer { flex: 1; }
+    .profile-card {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 12px 3px 3px;
+      padding: 11px;
+      border: 1px solid #ffffff10;
+      border-radius: 15px;
+      background: #ffffff06;
+    }
+    .avatar {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      place-items: center;
+      border: 1px solid #a497ff62;
+      border-radius: 50%;
+      color: #fff;
+      background: linear-gradient(135deg, #7659bd, #1d3144);
+      font-size: 12px;
+      font-weight: 750;
+    }
+    .profile-name { font-size: 12px; font-weight: 650; }
+    .profile-plan { display: block; margin-top: 3px; color: var(--mint); font-size: 9px; letter-spacing: .1em; text-transform: uppercase; }
+    .sidebar-foot { padding: 14px 10px 0; color: #647184; font-size: 10px; }
+    .main { min-height: 100vh; margin-left: var(--sidebar-width); padding: 22px 42px 68px; }
+    .topbar { display: flex; align-items: center; gap: 18px; min-height: 47px; margin-bottom: 22px; }
+    .crumb { color: #8491a5; font-size: 12px; }
+    .crumb strong { color: #e7ecf5; font-weight: 600; }
+    .topbar-spacer { flex: 1; }
+    .preview-pill, .quality-pill, .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      border: 1px solid #a497ff2b;
+      border-radius: 999px;
+      color: #d4ccff;
+      background: #a497ff13;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+    .preview-pill { padding: 8px 11px; }
+    .preview-pill i { width: 6px; height: 6px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 12px #74ecc8bb; }
+    .search-box {
+      display: flex;
+      width: min(250px, 28vw);
+      align-items: center;
+      gap: 9px;
+      padding: 10px 13px;
+      border: 1px solid #ffffff12;
+      border-radius: 12px;
+      color: #7e8ba0;
+      background: #ffffff06;
+    }
+    .search-box input { width: 100%; min-width: 0; border: 0; outline: 0; color: var(--ink); background: transparent; font-size: 12px; }
+    .search-box input::placeholder { color: #7e8ba0; }
+    .icon-button {
+      display: grid;
+      width: 38px;
+      height: 38px;
+      place-items: center;
+      border: 1px solid #ffffff12;
+      border-radius: 12px;
+      color: #c0c9d7;
+      background: #ffffff06;
+      cursor: pointer;
+      transition: border-color .2s, background .2s;
+    }
+    .icon-button:hover { border-color: #74ecc84c; background: #74ecc80c; }
+    .hero {
+      position: relative;
+      display: flex;
+      min-height: 388px;
+      align-items: flex-end;
+      overflow: hidden;
+      padding: 38px 42px 36px;
+      border: 1px solid #ffffff15;
+      border-radius: 27px;
+      background-color: #12141e;
+      background-image: url("assets/xenatv-cosmic-banner.webp");
+      background-position: right 44%;
+      background-size: cover;
+      box-shadow: var(--shadow);
+      isolation: isolate;
+    }
+    .hero::before, .hero::after { position: absolute; z-index: 0; content: ""; inset: 0; pointer-events: none; }
+    .hero::before { background: linear-gradient(90deg, #070912f7 0%, #080b15ee 34%, #090b13bb 52%, #090b1338 72%, #090b1312 100%); }
+    .hero::after { background: linear-gradient(0deg, #090b13c9 0%, transparent 48%); }
+    .hero-content { position: relative; z-index: 1; width: min(56%, 600px); }
+    .eyebrow { padding: 8px 11px; border-color: #74ecc830; color: #b8f6e3; background: #74ecc80d; }
+    .eyebrow b { width: 6px; height: 6px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 11px var(--mint); }
+    .hero h1 { max-width: 620px; margin: 18px 0 11px; font-size: clamp(37px, 4vw, 61px); font-weight: 720; letter-spacing: -.055em; line-height: .99; }
+    .hero h1 em { color: #d5ceff; font-style: normal; }
+    .hero-description { max-width: 460px; margin: 0; color: #c2c9d4; font-size: 14px; line-height: 1.65; }
+    .hero-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-top: 17px; color: #c7cfdb; font-size: 11px; }
+    .hero-meta .dot { color: var(--mint); }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 21px; }
+    .button {
+      display: inline-flex;
+      min-height: 43px;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      padding: 0 16px;
+      border: 1px solid transparent;
+      border-radius: 12px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 700;
+      transition: transform .18s ease, box-shadow .18s ease, background .18s ease;
+    }
+    .button:hover { transform: translateY(-2px); }
+    .button-primary { color: #07110f; background: linear-gradient(135deg, #8df1d3, #74ecc8 70%, #9ce7e7); box-shadow: 0 8px 24px #74ecc821; }
+    .button-secondary { border-color: #ffffff25; color: #f0f2f7; background: #1b202be8; }
+    .button-secondary:hover { background: #ffffff1d; }
+    .hero-side-note { position: absolute; z-index: 1; right: 26px; bottom: 23px; color: #e8e4ffb8; font-size: 10px; letter-spacing: .18em; text-transform: uppercase; }
+    .section { margin-top: 34px; scroll-margin-top: 22px; }
+    .section-heading { display: flex; align-items: end; gap: 18px; margin: 0 0 16px; }
+    .section-heading h2 { margin: 0; font-size: 19px; font-weight: 680; letter-spacing: -.025em; }
+    .section-heading p { margin: 0 0 1px; color: #8390a3; font-size: 11px; }
+    .section-heading .spacer { flex: 1; }
+    .section-heading .all-link { border: 0; color: #b7adff; background: transparent; cursor: pointer; font-size: 11px; }
+    .rail-wrap { position: relative; }
+    .rail {
+      display: flex;
+      gap: 14px;
+      overflow-x: auto;
+      padding: 2px 2px 9px;
+      scrollbar-width: thin;
+      scrollbar-color: #3a4051 transparent;
+      scroll-snap-type: x mandatory;
+    }
+    .rail::-webkit-scrollbar { height: 6px; }
+    .rail::-webkit-scrollbar-thumb { border-radius: 99px; background: #323849; }
+    .rail-arrow {
+      position: absolute;
+      z-index: 2;
+      top: 42%;
+      display: grid;
+      width: 38px;
+      height: 38px;
+      place-items: center;
+      border: 1px solid #ffffff24;
+      border-radius: 50%;
+      color: #fff;
+      background: #11151ecf;
+      box-shadow: 0 6px 24px #0008;
+      cursor: pointer;
+    }
+    .rail-arrow:hover { border-color: #74ecc889; }
+    .rail-arrow.left { left: -15px; }
+    .rail-arrow.right { right: -15px; }
+    .continue-card {
+      position: relative;
+      flex: 0 0 286px;
+      overflow: hidden;
+      border: 1px solid #ffffff11;
+      border-radius: 16px;
+      background: linear-gradient(180deg, #18202c, #10141d);
+      scroll-snap-align: start;
+      cursor: pointer;
+      transition: transform .2s, border-color .2s, box-shadow .2s;
+    }
+    .continue-card:hover, .poster-card:hover, .series-card:hover { transform: translateY(-4px); border-color: #a497ff51; box-shadow: 0 15px 36px #0006; }
+    .continue-art { position: relative; height: 145px; overflow: hidden; background: var(--art); }
+    .continue-art::before { position: absolute; inset: 0; content: ""; background: linear-gradient(0deg, #0b1018a8, transparent 67%); }
+    .continue-art::after { position: absolute; right: 16%; bottom: -53px; width: 126px; height: 126px; border: 1px solid #ffffff52; border-radius: 50%; content: ""; box-shadow: 0 0 0 19px #ffffff0a, 0 0 0 39px #ffffff0a; }
+    .continue-art .art-symbol { position: absolute; top: 22px; left: 21px; color: #ffffffd9; font-size: 42px; filter: drop-shadow(0 6px 16px #0008); }
+    .art-aurora { --art: radial-gradient(ellipse at 70% 30%, #93d9ec, transparent 18%), radial-gradient(ellipse at 69% 75%, #9070e5, transparent 32%), linear-gradient(125deg, #071627, #164551 46%, #17132c); }
+    .art-noir { --art: radial-gradient(ellipse at 70% 40%, #f1b66b, transparent 16%), linear-gradient(155deg, #293243, #5b3a3a 50%, #111621); }
+    .art-city { --art: radial-gradient(ellipse at 78% 23%, #ff80c1, transparent 12%), linear-gradient(135deg, #1c4962, #5c346c 54%, #111827); }
+    .art-ocean { --art: radial-gradient(ellipse at 72% 18%, #b3ffef, transparent 12%), linear-gradient(140deg, #102a44, #197f82 46%, #171735); }
+    .art-prism { --art: radial-gradient(ellipse at 55% 30%, #f3c879, transparent 13%), linear-gradient(145deg, #401d57, #912f62 50%, #14283f); }
+    .art-solar { --art: radial-gradient(circle at 68% 39%, #ffd88c 0 8%, transparent 8.5%), linear-gradient(130deg, #202044, #473984 55%, #0e2133); }
+    .play-bubble { position: absolute; right: 15px; bottom: 14px; display: grid; width: 35px; height: 35px; place-items: center; border: 1px solid #ffffff45; border-radius: 50%; color: white; background: #0b111b8c; backdrop-filter: blur(7px); }
+    .continue-copy { padding: 12px 14px 13px; }
+    .continue-titleline { display: flex; align-items: center; gap: 8px; }
+    .continue-titleline strong { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+    .continue-titleline span { margin-left: auto; color: #90dac5; font-size: 10px; white-space: nowrap; }
+    .continue-subtitle { display: block; margin-top: 5px; color: #8d9aac; font-size: 10px; }
+    .progress-line { height: 3px; margin-top: 11px; overflow: hidden; border-radius: 9px; background: #ffffff1b; }
+    .progress-line i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--violet), var(--mint)); }
+    .poster-card { flex: 0 0 160px; min-width: 0; cursor: pointer; scroll-snap-align: start; transition: transform .2s, box-shadow .2s; }
+    .poster-art { position: relative; display: flex; height: 224px; align-items: end; overflow: hidden; padding: 12px; border: 1px solid #ffffff13; border-radius: 16px; background: var(--poster); box-shadow: 0 10px 28px #0004; }
+    .poster-art::before { position: absolute; inset: 0; content: ""; background: linear-gradient(0deg, #080b13ee, transparent 66%); }
+    .poster-art::after { position: absolute; top: 18%; left: 22%; width: 54%; aspect-ratio: 1; border: 1px solid #ffffff70; border-radius: 50%; content: ""; box-shadow: 0 0 30px #d8cfff35, inset 0 0 32px #ffffff15; }
+    .poster-art .poster-glyph { position: absolute; top: 20px; left: 0; width: 100%; color: #ffffffcb; font-size: 47px; text-align: center; text-shadow: 0 8px 30px #0009; }
+    .poster-art .poster-label { position: relative; z-index: 1; font-size: 9px; font-weight: 800; letter-spacing: .17em; }
+    .poster-1 { --poster: radial-gradient(ellipse at 55% 32%, #e8d392, transparent 15%), linear-gradient(150deg, #0f2443, #355871 45%, #201a3c); }
+    .poster-2 { --poster: radial-gradient(ellipse at 70% 35%, #ff8f73, transparent 15%), linear-gradient(145deg, #31213e, #7d3a56 50%, #101a29); }
+    .poster-3 { --poster: radial-gradient(circle at 58% 34%, #d4f2ff 0 7%, transparent 7.5%), linear-gradient(145deg, #07192b, #283975 54%, #15182e); }
+    .poster-4 { --poster: radial-gradient(ellipse at 70% 29%, #ffa7d6, transparent 15%), linear-gradient(145deg, #152e41, #57407a 53%, #1b1b2f); }
+    .poster-5 { --poster: radial-gradient(ellipse at 38% 36%, #f7c77e, transparent 13%), linear-gradient(145deg, #1b2f29, #506146 51%, #281c33); }
+    .poster-6 { --poster: radial-gradient(circle at 70% 35%, #8df1d3 0 8%, transparent 8.5%), linear-gradient(140deg, #252747, #343c72 52%, #131b25); }
+    .poster-copy { padding: 10px 2px 2px; }
+    .poster-copy strong { display: block; overflow: hidden; font-size: 11px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+    .poster-copy span { display: block; margin-top: 5px; color: #8b97aa; font-size: 10px; }
+    .series-card { flex: 0 0 250px; overflow: hidden; border: 1px solid #ffffff11; border-radius: 16px; background: linear-gradient(155deg, #171e2a, #10131b); cursor: pointer; scroll-snap-align: start; transition: transform .2s, border-color .2s, box-shadow .2s; }
+    .series-art { position: relative; display: flex; height: 135px; align-items: end; padding: 15px; background: var(--art); }
+    .series-art::before { position: absolute; inset: 0; content: ""; background: linear-gradient(0deg, #0a0c13a8, transparent 75%); }
+    .series-art span { position: relative; z-index: 1; color: #fff; font-size: 11px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
+    .series-info { padding: 12px 14px 14px; }
+    .series-info strong { font-size: 12px; }
+    .series-info p { margin: 5px 0 0; color: #909caf; font-size: 10px; }
+    .media-item[role="button"] { cursor: pointer; }
+    .media-item[role="button"]:focus-visible, .rail:focus-visible { outline: 2px solid var(--mint); outline-offset: 4px; }
+    .empty-state { margin: 0; padding: 18px 20px; border: 1px dashed #ffffff20; border-radius: 14px; color: var(--muted); font-size: 12px; }
+    .empty-state[hidden] { display: none; }
+    .filter-row { display: flex; gap: 8px; margin: -3px 0 14px; overflow-x: auto; padding-bottom: 2px; }
+    .filter-chip { padding: 7px 11px; border: 1px solid #ffffff13; border-radius: 999px; color: #aeb8c8; background: #ffffff05; cursor: pointer; font-size: 10px; white-space: nowrap; }
+    .filter-chip.active { border-color: #74ecc847; color: #b9f6e4; background: #74ecc810; }
+    .demo-note { display: flex; align-items: center; gap: 8px; margin-top: 35px; padding: 13px 15px; border: 1px solid #ffc97824; border-radius: 13px; color: #b7a98f; background: #ffc97808; font-size: 10px; }
+    .demo-note span { color: var(--warm); font-size: 14px; }
+    .bottom-nav { display: none; }
+    .toast {
+      position: fixed;
+      z-index: 20;
+      right: 24px;
+      bottom: 24px;
+      max-width: min(360px, calc(100vw - 32px));
+      padding: 13px 17px;
+      border: 1px solid #74ecc84c;
+      border-radius: 13px;
+      color: #eafff8;
+      background: #101b1beF;
+      box-shadow: 0 14px 42px #0009;
+      font-size: 12px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(10px);
+      transition: .2s ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    dialog {
+      width: min(520px, calc(100vw - 28px));
+      padding: 0;
+      overflow: hidden;
+      border: 1px solid #ffffff20;
+      border-radius: 21px;
+      color: var(--ink);
+      background: #111722;
+      box-shadow: 0 24px 90px #000c;
+    }
+    dialog::backdrop { background: #05070cd9; }
+    .dialog-art { height: 190px; background: url("assets/xenatv-cosmic-banner.webp") center 47% / cover; }
+    .dialog-body { padding: 22px 24px 24px; }
+    .dialog-body h2 { margin: 0 0 7px; font-size: 24px; letter-spacing: -.03em; }
+    .dialog-body p { margin: 0; color: #aeb8c8; font-size: 13px; line-height: 1.65; }
+    .dialog-actions { display: flex; gap: 9px; margin-top: 19px; }
+    .dialog-close { margin-left: auto; }
+    @media (max-width: 1180px) {
+      :root { --sidebar-width: 80px; }
+      .sidebar { align-items: center; padding-inline: 10px; }
+      .brand { padding: 3px 0 25px; }
+      .brand-copy, .nav-label, .nav-text, .nav-count, .profile-copy, .sidebar-foot { display: none; }
+      .nav-list { width: 100%; }
+      .nav-link { justify-content: center; padding: 13px 0; }
+      .nav-icon { font-size: 20px; }
+      .profile-card { padding: 7px; }
+      .main { padding-inline: 30px; }
+    }
+    @media (max-width: 760px) {
+      :root { --sidebar-width: 0px; }
+      .sidebar { display: none; }
+      .main { margin-left: 0; padding: 15px 19px 94px; }
+      .topbar { margin-bottom: 15px; }
+      .crumb { display: none; }
+      .preview-pill { margin-right: auto; }
+      .search-box { width: min(220px, 45vw); }
+      .hero { min-height: 370px; padding: 28px 25px; border-radius: 21px; background-position: right 44%; }
+      .hero::before { background: linear-gradient(90deg, #070912f7 0%, #080b15ee 44%, #090b13b5 66%, #090b1333 100%); }
+      .hero-content { width: min(82%, 510px); }
+      .hero h1 { font-size: clamp(36px, 7vw, 53px); }
+      .hero-description { font-size: 13px; }
+      .section { margin-top: 28px; }
+      .section-heading h2 { font-size: 17px; }
+      .bottom-nav {
+        position: fixed;
+        z-index: 10;
+        inset: auto 10px 10px;
+        display: flex;
+        justify-content: space-around;
+        padding: 8px 5px calc(8px + env(safe-area-inset-bottom));
+        border: 1px solid #ffffff18;
+        border-radius: 19px;
+        background: #10151fe8;
+        box-shadow: 0 10px 40px #0009;
+      }
+      .bottom-nav .nav-link { display: grid; width: auto; min-width: 52px; justify-items: center; gap: 3px; padding: 5px 8px; }
+      .bottom-nav .nav-icon { font-size: 16px; }
+      .bottom-nav .nav-text { display: block; font-size: 9px; }
+      .bottom-nav .nav-count { display: none; }
+      .demo-note { line-height: 1.45; }
+    }
+    @media (max-width: 480px) {
+      .main { padding-inline: 13px; }
+      .topbar { gap: 8px; }
+      .preview-pill { padding: 7px 9px; font-size: 8px; }
+      .search-box { width: 42vw; padding-inline: 9px; }
+      .search-box input { font-size: 10px; }
+      .icon-button { flex: 0 0 36px; width: 36px; height: 36px; }
+      .hero { min-height: 353px; padding: 23px 20px; background-position: right 44%; }
+      .hero-content { width: 100%; }
+      .hero h1 { max-width: 340px; font-size: 37px; }
+      .hero-description { max-width: 330px; font-size: 12px; }
+      .hero-side-note { right: 14px; bottom: 11px; font-size: 8px; }
+      .hero-actions { gap: 7px; }
+      .button { min-height: 40px; padding-inline: 12px; font-size: 10px; }
+      .section-heading { gap: 8px; }
+      .section-heading p { display: none; }
+      .continue-card { flex-basis: 258px; }
+      .poster-card { flex-basis: 137px; }
+      .poster-art { height: 195px; }
+      .series-card { flex-basis: 220px; }
+      .rail-arrow { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Navegação principal">
+      <div class="brand">
+        <img class="brand-mark" src="assets/xenatv-mark.png" alt="">
+        <div class="brand-copy"><div class="brand-name">Xena<span>TV</span></div><span class="brand-caption">Seu entretenimento</span></div>
+      </div>
+      <div class="nav-label">Menu</div>
+      <nav class="nav-list" aria-label="Seções">
+        <button class="nav-link active" data-target="top" aria-current="page"><span class="nav-icon">⌂</span><span class="nav-text">Início</span></button>
+        <button class="nav-link" data-target="continue"><span class="nav-icon">◉</span><span class="nav-text">Continuar assistindo</span></button>
+        <button class="nav-link" data-target="movies"><span class="nav-icon">▣</span><span class="nav-text">Filmes</span></button>
+        <button class="nav-link" data-target="series"><span class="nav-icon">▤</span><span class="nav-text">Séries</span></button>
+        <button class="nav-link" data-target="favorites"><span class="nav-icon">♡</span><span class="nav-text">Minha lista</span><span class="nav-count" id="savedCount">0</span></button>
+      </nav>
+      <div class="nav-label" style="margin-top:22px">Sua experiência</div>
+      <nav class="nav-list" aria-label="Preferências">
+        <button class="nav-link" data-target="live"><span class="nav-icon">⌁</span><span class="nav-text">TV ao vivo</span></button>
+        <button class="nav-link" data-target="sources"><span class="nav-icon">▧</span><span class="nav-text">Minhas fontes</span></button>
+      </nav>
+      <div class="sidebar-spacer"></div>
+      <div class="profile-card">
+        <div class="avatar">X</div>
+        <div class="profile-copy"><div class="profile-name">Perfil local</div><span class="profile-plan">Prévia Windows</span></div>
+      </div>
+      <div class="sidebar-foot">Protótipo visual · conteúdo fictício</div>
+    </aside>
+
+    <main class="main" id="top">
+      <header class="topbar">
+        <div class="crumb">XenaTV <span style="color:#586476">/</span> <strong>Início</strong></div>
+        <div class="topbar-spacer"></div>
+        <span class="preview-pill"><i></i> Preview Windows</span>
+        <label class="search-box" aria-label="Buscar no protótipo"><span>⌕</span><input id="search" type="search" placeholder="Buscar no catálogo"></label>
+        <button class="icon-button" id="profileButton" aria-label="Perfil local">X</button>
+      </header>
+
+      <section class="hero" aria-labelledby="heroTitle">
+        <div class="hero-content">
+          <span class="eyebrow"><b></b> Seleção XenaTV · demonstração</span>
+          <h1 id="heroTitle">A próxima história <em>começa aqui.</em></h1>
+          <p class="hero-description">Uma janela para mundos distantes, mistérios que ficam e noites que pedem só mais um episódio.</p>
+          <div class="hero-meta"><span>FICÇÃO CIENTÍFICA</span><span class="dot">•</span><span>2026</span><span class="dot">•</span><span>2h 08min</span><span class="dot">•</span><span>4K</span></div>
+          <div class="hero-actions">
+            <button class="button button-primary" data-action="play"><span>▶</span> Assistir prévia</button>
+            <button class="button button-secondary" id="heroDetails"><span>＋</span> Mais informações</button>
+          </div>
+        </div>
+        <div class="hero-side-note">XenaTV · conceito desktop</div>
+      </section>
+
+      <section class="section" id="continue" aria-labelledby="continueTitle">
+        <div class="section-heading"><h2 id="continueTitle">Continue de onde parou</h2><p>Uma experiência feita para a tela grande</p><span class="spacer"></span><button class="all-link" data-target="continue">Ver tudo&nbsp; ↗</button></div>
+        <div class="rail-wrap"><button class="rail-arrow left" data-scroll="continueRail" data-dir="-1" aria-label="Rolar para trás">‹</button>
+          <div class="rail" id="continueRail" aria-label="Continuar assistindo" tabindex="0">
+            <article class="continue-card media-item" role="button" tabindex="0" aria-haspopup="dialog" data-title="O Último Horizonte" data-search="o ultimo horizonte ficcao ciencia episodio aurora">
+              <div class="continue-art art-aurora"><span class="art-symbol">✦</span><span class="play-bubble">▶</span></div>
+              <div class="continue-copy"><div class="continue-titleline"><strong>O Último Horizonte</strong><span>42 min restantes</span></div><span class="continue-subtitle">Temporada 1 · Episódio 3</span><div class="progress-line"><i style="width:63%"></i></div></div>
+            </article>
+            <article class="continue-card media-item" role="button" tabindex="0" aria-haspopup="dialog" data-title="Cidade em Silêncio" data-search="cidade em silencio drama noir madrugada">
+              <div class="continue-art art-noir"><span class="art-symbol">◒</span><span class="play-bubble">▶</span></div>
+              <div class="continue-copy"><div class="continue-titleline"><strong>Cidade em Silêncio</strong><span>1h 04 restantes</span></div><span class="continue-subtitle">Filme · Drama</span><div class="progress-line"><i style="width:38%"></i></div></div>
+            </article>
+            <article class="continue-card media-item" role="button" tabindex="0" aria-haspopup="dialog" data-title="Circuito Fantasma" data-search="circuito fantasma tecnologia neon serie">
+              <div class="continue-art art-city"><span class="art-symbol">⌁</span><span class="play-bubble">▶</span></div>
+              <div class="continue-copy"><div class="continue-titleline"><strong>Circuito Fantasma</strong><span>19 min restantes</span></div><span class="continue-subtitle">Temporada 2 · Episódio 7</span><div class="progress-line"><i style="width:81%"></i></div></div>
+            </article>
+            <article class="continue-card media-item" role="button" tabindex="0" aria-haspopup="dialog" data-title="Maré de Saturno" data-search="mare de saturno aventura espacial serie">
+              <div class="continue-art art-ocean"><span class="art-symbol">≈</span><span class="play-bubble">▶</span></div>
+              <div class="continue-copy"><div class="continue-titleline"><strong>Maré de Saturno</strong><span>28 min restantes</span></div><span class="continue-subtitle">Temporada 2 · Episódio 4</span><div class="progress-line"><i style="width:54%"></i></div></div>
+            </article>
+          </div><button class="rail-arrow right" data-scroll="continueRail" data-dir="1" aria-label="Rolar para frente">›</button>
+        </div>
+        <p class="empty-state" id="continueEmpty" role="status" hidden>Nenhum item de demonstração corresponde à busca.</p>
+      </section>
+
+      <section class="section" id="movies" aria-labelledby="moviesTitle">
+        <div class="section-heading"><h2 id="moviesTitle">Filmes para entrar no clima</h2><p>Escolhas da casa</p><span class="spacer"></span><button class="all-link" data-target="movies">Explorar filmes&nbsp; ↗</button></div>
+        <div class="filter-row" role="group" aria-label="Filtros demonstrativos">
+          <button class="filter-chip active" data-filter="all" aria-pressed="true">Em destaque</button><button class="filter-chip" data-filter="fantasia" aria-pressed="false">Ficção & fantasia</button><button class="filter-chip" data-filter="drama" aria-pressed="false">Drama</button><button class="filter-chip" data-filter="documentario" aria-pressed="false">Documentários</button>
+        </div>
+        <div class="rail-wrap"><button class="rail-arrow left" data-scroll="movieRail" data-dir="-1" aria-label="Rolar para trás">‹</button>
+          <div class="rail" id="movieRail" aria-label="Filmes demonstrativos" tabindex="0">
+            <article class="poster-card media-item" role="button" tabindex="0" aria-haspopup="dialog" data-search="nova colonia ficcao aventura" data-genre="fantasia" data-title="Nova Colônia"><div class="poster-art poster-1"><span class="poster-glyph">✦</span><span class="poster-label">NOVA COLÔNIA</span></div><div class="poster-copy"><strong>Nova Colônia</strong><span>Ficção científica&nbsp; · &nbsp;4K</span></div></article>
+            <article class="poster-card media-item" role="button" tabindex="0" aria-haspopup="dialog" data-search="arquivo prisma suspense misterio" data-genre="drama" data-title="O Arquivo Prisma"><div class="poster-art poster-2"><span class="poster-glyph">◈</span><span class="poster-label">ARQUIVO PRISMA</span></div><div class="poster-copy"><strong>O Arquivo Prisma</strong><span>Suspense&nbsp; · &nbsp;2026</span></div></article>
+            <article class="poster-card media-item" role="button" tabindex="0" aria-haspopup="dialog" data-search="ultima orbita espaco aventura" data-genre="fantasia" data-title="Última Órbita"><div class="poster-art poster-3"><span class="poster-glyph">☾</span><span class="poster-label">ÚLTIMA ÓRBITA</span></div><div class="poster-copy"><strong>Última Órbita</strong><span>Aventura&nbsp; · &nbsp;2h 01min</span></div></article>
+            <article class="poster-card media-item" role="button" tabindex="0" aria-haspopup="dialog" data-search="linha de eclipse ficcao" data-genre="fantasia" data-title="Linha de Eclipse"><div class="poster-art poster-4"><span class="poster-glyph">◌</span><span class="poster-label">LINHA DE ECLIPSE</span></div><div class="poster-copy"><strong>Linha de Eclipse</strong><span>Ficção&nbsp; · &nbsp;2025</span></div></article>
+            <article class="poster-card media-item" role="button" tabindex="0" aria-haspopup="dialog" data-search="memorias de mercurio drama" data-genre="drama" data-title="Memórias de Mercúrio"><div class="poster-art poster-5"><span class="poster-glyph">✧</span><span class="poster-label">MERCÚRIO</span></div><div class="poster-copy"><strong>Memórias de Mercúrio</strong><span>Drama&nbsp; · &nbsp;1h 48min</span></div></article>
+            <article class="poster-card media-item" role="button" tabindex="0" aria-haspopup="dialog" data-search="codigo prisma documentario tecnologia" data-genre="documentario" data-title="Código Prisma"><div class="poster-art poster-6"><span class="poster-glyph">⌘</span><span class="poster-label">CÓDIGO PRISMA</span></div><div class="poster-copy"><strong>Código Prisma</strong><span>Documentário&nbsp; · &nbsp;52min</span></div></article>
+          </div><button class="rail-arrow right" data-scroll="movieRail" data-dir="1" aria-label="Rolar para frente">›</button>
+        </div>
+        <p class="empty-state" id="movieEmpty" role="status" hidden>Nenhum filme de demonstração corresponde à busca e ao filtro.</p>
+      </section>
+
+      <section class="section" id="series" aria-labelledby="seriesTitle">
+        <div class="section-heading"><h2 id="seriesTitle">Séries para ficar mais um pouco</h2><p>Novos episódios toda semana</p><span class="spacer"></span><button class="all-link" data-target="series">Explorar séries&nbsp; ↗</button></div>
+        <div class="rail-wrap"><button class="rail-arrow left" data-scroll="seriesRail" data-dir="-1" aria-label="Rolar para trás">‹</button>
+          <div class="rail" id="seriesRail" aria-label="Séries demonstrativas" tabindex="0">
+            <article class="series-card media-item" role="button" tabindex="0" aria-haspopup="dialog" data-search="pulsar misterios espaco serie" data-title="Pulsar"><div class="series-art art-solar"><span>Original em destaque</span></div><div class="series-info"><strong>Pulsar</strong><p>2 temporadas · Ficção científica</p></div></article>
+            <article class="series-card media-item" role="button" tabindex="0" aria-haspopup="dialog" data-search="a casa entre mundos fantasia serie" data-title="A Casa Entre Mundos"><div class="series-art art-prism"><span>Temporada nova</span></div><div class="series-info"><strong>A Casa Entre Mundos</strong><p>1 temporada · Fantasia</p></div></article>
+            <article class="series-card media-item" role="button" tabindex="0" aria-haspopup="dialog" data-search="frequencia norte drama serie" data-title="Frequência Norte"><div class="series-art art-ocean"><span>Mais assistida</span></div><div class="series-info"><strong>Frequência Norte</strong><p>3 temporadas · Drama</p></div></article>
+            <article class="series-card media-item" role="button" tabindex="0" aria-haspopup="dialog" data-search="cidade invisivel neon misterio serie" data-title="Cidade Invisível"><div class="series-art art-city"><span>Descoberta da semana</span></div><div class="series-info"><strong>Cidade Invisível</strong><p>1 temporada · Mistério</p></div></article>
+          </div><button class="rail-arrow right" data-scroll="seriesRail" data-dir="1" aria-label="Rolar para frente">›</button>
+        </div>
+        <p class="empty-state" id="seriesEmpty" role="status" hidden>Nenhuma série de demonstração corresponde à busca.</p>
+      </section>
+
+      <aside class="demo-note"><span>✦</span><div><strong>Prévia visual — sem reprodução ou catálogo conectado.</strong> Todos os títulos e estados desta tela são demonstrativos; os recursos existentes da XenaTV não são alterados.</div></aside>
+    </main>
+  </div>
+  <nav class="bottom-nav" aria-label="Navegação móvel">
+    <button class="nav-link active" data-target="top"><span class="nav-icon">⌂</span><span class="nav-text">Início</span></button>
+    <button class="nav-link" data-target="movies"><span class="nav-icon">▣</span><span class="nav-text">Filmes</span></button>
+    <button class="nav-link" data-target="series"><span class="nav-icon">▤</span><span class="nav-text">Séries</span></button>
+    <button class="nav-link" data-target="favorites"><span class="nav-icon">♡</span><span class="nav-text">Minha lista</span></button>
+  </nav>
+  <dialog id="detailsDialog" aria-labelledby="dialogTitle">
+    <div class="dialog-art"></div><div class="dialog-body"><span class="eyebrow"><b></b> Conteúdo demonstrativo</span><h2 id="dialogTitle">A próxima história começa aqui</h2><p>Esta janela mostra como uma ficha de conteúdo pode aparecer no conceito Windows. O catálogo e o player não estão conectados nesta prévia.</p><div class="dialog-actions"><button class="button button-primary" data-action="play">▶ Assistir prévia</button><button class="button button-secondary dialog-close" id="dialogClose" autofocus>Fechar</button></div></div>
+  </dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script>
+    (() => {
+      const toast = document.getElementById('toast');
+      const dialog = document.getElementById('detailsDialog');
+      let toastTimer;
+      let dialogTrigger = null;
+      let activeFilter = 'all';
+      let currentQuery = '';
+      const normalize = value => value.toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+      function announce(message) {
+        toast.textContent = message;
+        toast.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
+      }
+      function updateResults() {
+        document.querySelectorAll('.media-item').forEach(item => {
+          const inMovieRail = item.closest('#movieRail');
+          const matchesFilter = !inMovieRail || activeFilter === 'all' || item.dataset.genre === activeFilter;
+          const matchesQuery = !currentQuery || normalize(item.dataset.search || item.textContent).includes(currentQuery);
+          item.hidden = !matchesFilter || !matchesQuery;
+        });
+        [['continueRail', 'continueEmpty'], ['movieRail', 'movieEmpty'], ['seriesRail', 'seriesEmpty']].forEach(([railId, emptyId]) => {
+          const rail = document.getElementById(railId);
+          document.getElementById(emptyId).hidden = [...rail.querySelectorAll('.media-item')].some(item => !item.hidden);
+        });
+      }
+      function openDetails(trigger, title) {
+        document.getElementById('dialogTitle').textContent = title || 'Detalhes';
+        dialogTrigger = trigger;
+        if (!dialog.open) dialog.showModal();
+      }
+      document.querySelectorAll('.nav-link, .all-link').forEach(button => {
+        button.addEventListener('click', () => {
+          const target = button.dataset.target;
+          document.querySelectorAll('.nav-link').forEach(item => {
+            item.classList.toggle('active', item.dataset.target === target);
+            if (item.dataset.target === target) item.setAttribute('aria-current', 'page');
+            else item.removeAttribute('aria-current');
+          });
+          const section = document.getElementById(target);
+          if (section) section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          else announce(target === 'favorites' ? 'Sua lista aparece aqui quando os dados reais forem conectados.' : 'Esta área é apenas demonstrativa nesta prévia.');
+        });
+      });
+      document.querySelectorAll('[data-scroll]').forEach(button => {
+        button.addEventListener('click', () => {
+          const rail = document.getElementById(button.dataset.scroll);
+          rail?.scrollBy({ left: Number(button.dataset.dir) * 520, behavior: 'smooth' });
+        });
+      });
+      document.querySelectorAll('[data-action="play"]').forEach(button => button.addEventListener('click', () => announce('Prévia visual: o player não está conectado.')));
+      document.querySelectorAll('.media-item[role="button"]').forEach(card => {
+        card.addEventListener('click', () => openDetails(card, card.dataset.title));
+        card.addEventListener('keydown', event => {
+          if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+            event.preventDefault();
+            openDetails(card, card.dataset.title);
+          }
+        });
+      });
+      document.getElementById('heroDetails').addEventListener('click', event => openDetails(event.currentTarget, 'A próxima história começa aqui'));
+      document.getElementById('dialogClose').addEventListener('click', () => dialog.close());
+      dialog.addEventListener('close', () => {
+        dialogTrigger?.focus({ preventScroll: true });
+        dialogTrigger = null;
+      });
+      dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+      document.getElementById('profileButton').addEventListener('click', () => announce('Perfil local de demonstração.'));
+      document.querySelectorAll('.filter-chip').forEach(chip => chip.addEventListener('click', () => {
+        activeFilter = chip.dataset.filter;
+        document.querySelectorAll('.filter-chip').forEach(item => item.classList.toggle('active', item === chip));
+        document.querySelectorAll('.filter-chip').forEach(item => item.setAttribute('aria-pressed', String(item === chip)));
+        updateResults();
+      }));
+      document.getElementById('search').addEventListener('input', event => {
+        currentQuery = normalize(event.target.value);
+        updateResults();
+      });
+    })();
+  </script>
+</body>
+</html>

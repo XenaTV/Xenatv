@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>XenaTV · Player PoC</title>
+  <style>
+    :root { color-scheme: dark; font: 16px/1.5 "Segoe UI", system-ui, sans-serif; background: #090812; color: #f3f0fa; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: radial-gradient(ellipse at 15% 0%, #291c45 0, transparent 36rem), radial-gradient(ellipse at 95% 10%, #113329 0, transparent 30rem), #090812; }
+    main { width: min(1100px, 100% - 32px); margin: auto; padding: 28px 0 48px; }
+    header, section { border: 1px solid #ffffff19; background: #161421d9; border-radius: 18px; padding: 20px; margin-bottom: 16px; }
+    h1 { margin: 0; font-size: clamp(1.5rem, 3vw, 2.2rem); letter-spacing: -.03em; }
+    h1 span { color: #be9cff; } p { color: #c4bdcf; margin: 8px 0 0; }
+    h2 { font-size: 1.1rem; margin: 0 0 14px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    input, button { min-height: 42px; border-radius: 10px; border: 1px solid #ffffff26; background: #0e0c17; color: inherit; padding: 9px 12px; font: inherit; }
+    input[type=url] { flex: 1 1 360px; min-width: 220px; }
+    input[type=file] { flex: 1 1 280px; min-width: 220px; }
+    button { cursor: pointer; background: #201a2c; }
+    button:hover, button:focus-visible { border-color: #ad82ff; outline: 2px solid #ad82ff55; }
+    .green { border-color: #4bd49a66; }
+    .notice { font-size: .9rem; color: #a9a1b7; }
+    #status { min-height: 1.5em; color: #a8f0ce; }
+    #items { display: grid; gap: 8px; margin-top: 12px; }
+    #items button { text-align: left; }
+    video, audio { display: block; width: 100%; margin-top: 14px; background: #030306; border-radius: 12px; }
+    video { aspect-ratio: 16 / 9; max-height: 62vh; }
+    audio { min-height: 54px; }
+    code { color: #d6c3ff; }
+    @media (max-width: 560px) { main { width: min(100% - 20px, 1100px); padding-top: 10px; } header, section { padding: 15px; border-radius: 14px; } input[type=url], input[type=file] { min-width: 100%; } }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1><span>XenaTV</span> · Player PoC</h1>
+      <p>Harness isolado para mídia sintética/local e servidor de teste em loopback.</p>
+    </header>
+    <section>
+      <h2>Arquivo local</h2>
+      <div class="row">
+        <input id="mediaFile" type="file" accept="audio/*,video/*,.m3u8,.mp4,.mkv,.ts,.webm,.wav">
+        <input id="subtitleFile" type="file" accept=".vtt,text/vtt" aria-label="Legenda WebVTT local">
+      </div>
+      <p class="notice">No navegador, legenda externa é anexada como WebVTT. SRT, faixas de áudio avançadas e reprodução universal dependem do player/runtime.</p>
+    </section>
+    <section>
+      <h2>Playlist local de teste</h2>
+      <div class="row">
+        <input id="playlistUrl" type="url" value="http://127.0.0.1:4178/catalog.m3u" aria-label="URL da playlist de teste">
+        <button id="loadPlaylist" class="green" type="button">Carregar M3U de teste</button>
+      </div>
+      <div id="items" aria-live="polite"></div>
+    </section>
+    <section>
+      <h2>Reprodução</h2>
+      <div id="status" role="status" aria-live="polite">Aguardando seleção de mídia.</div>
+      <video id="video" controls playsinline preload="metadata" hidden></video>
+      <audio id="audio" controls preload="metadata" hidden></audio>
+      <p class="notice">O navegador não permite definir livremente <code>User-Agent</code> ou <code>Referer</code> pelo JavaScript. Use <code>run-libvlc-probe.ps1</code> para a prova de cabeçalhos via LibVLC nativo. HLS/codec depende do suporte do navegador.</p>
+    </section>
+  </main>
+  <script>
+    const video = document.querySelector('#video');
+    const audio = document.querySelector('#audio');
+    const statusNode = document.querySelector('#status');
+    let objectUrl = null;
+    let subtitleUrl = null;
+    function setStatus(text) { statusNode.textContent = text; }
+    function clearMedia() {
+      for (const el of [video, audio]) { el.pause(); el.removeAttribute('src'); el.replaceChildren(); el.load(); el.hidden = true; }
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (subtitleUrl) URL.revokeObjectURL(subtitleUrl);
+      objectUrl = null;
+      subtitleUrl = null;
+    }
+    function playSource(src, name, mime = '', isObjectUrl = false) {
+      clearMedia();
+      if (isObjectUrl) objectUrl = src;
+      const isAudio = /^audio\//i.test(mime) || /\.(wav|mp3|aac|m4a|flac)(?:$|\?)/i.test(src);
+      const target = isAudio ? audio : video;
+      target.hidden = false;
+      target.src = src;
+      setStatus(`Carregando: ${name}`);
+      target.addEventListener('loadedmetadata', () => setStatus(`Metadados carregados: ${name}`), { once: true });
+      target.addEventListener('playing', () => setStatus(`Reproduzindo: ${name}`), { once: true });
+      target.addEventListener('error', () => setStatus(`Falha de mídia (${target.error?.code ?? 'desconhecida'}): ${name}`), { once: true });
+      target.play().catch((error) => setStatus(`Reprodução não iniciada: ${error.name}`));
+    }
+    document.querySelector('#mediaFile').addEventListener('change', (event) => {
+      const file = event.target.files?.[0]; if (!file) return;
+      playSource(URL.createObjectURL(file), file.name, file.type, true);
+    });
+    document.querySelector('#subtitleFile').addEventListener('change', (event) => {
+      const file = event.target.files?.[0]; if (!file) return;
+      if (!video.src) { setStatus('Selecione uma mídia de vídeo antes da legenda.'); return; }
+      if (subtitleUrl) URL.revokeObjectURL(subtitleUrl);
+      video.querySelectorAll('track').forEach((track) => track.remove());
+      const track = document.createElement('track'); track.kind = 'subtitles'; track.label = file.name; track.srclang = 'pt-BR'; track.default = true;
+      subtitleUrl = URL.createObjectURL(file); track.src = subtitleUrl; video.append(track); setStatus(`Legenda anexada: ${file.name}`);
+    });
+    document.querySelector('#loadPlaylist').addEventListener('click', async () => {
+      const list = document.querySelector('#items'); list.replaceChildren(); setStatus('Buscando playlist local…');
+      try {
+        const response = await fetch(document.querySelector('#playlistUrl').value);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const lines = (await response.text()).split(/\r?\n/); let title = 'Item M3U';
+        for (const line of lines) {
+          if (line.startsWith('#EXTINF:')) title = line.slice(line.lastIndexOf(',') + 1).trim() || title;
+          else if (line.trim() && !line.startsWith('#')) {
+            const itemTitle = title; const itemUrl = new URL(line.trim(), response.url).href;
+            const button = document.createElement('button'); button.type = 'button'; button.textContent = itemTitle;
+            button.addEventListener('click', () => playSource(itemUrl, itemTitle, 'audio/wav'));
+            list.append(button); title = 'Item M3U';
+          }
+        }
+        setStatus(`Playlist carregada: ${list.children.length} item(ns) demonstrativo(s).`);
+      } catch (error) { setStatus(`Falha ao carregar playlist: ${error.message}`); }
+    });
+    for (const el of [video, audio]) el.addEventListener('ended', () => setStatus('Reprodução encerrada.'));
+  </script>
+</body>
+</html>
