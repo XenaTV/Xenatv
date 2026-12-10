@@ -1396,8 +1396,8 @@ namespace XenaTV.Windows
 
     internal sealed class CatalogCardGrid : ScrollableControl
     {
-        private const int CardWidth = 194;
-        private const int CardHeight = 294;
+        private const int CardWidth = 236;
+        private const int CardHeight = 358;
         private const int Gap = 18;
         private IList<CatalogItem> _items = new List<CatalogItem>();
         private readonly Dictionary<string, Image> _artwork = new Dictionary<string, Image>(StringComparer.Ordinal);
@@ -1492,8 +1492,8 @@ namespace XenaTV.Windows
 
         private void DrawCard(Graphics graphics, Rectangle bounds, CatalogItem item, bool selected, bool hovered)
         {
-            Rectangle poster = new Rectangle(bounds.X + 1, bounds.Y + 1, bounds.Width - 2, 208);
-            Rectangle information = new Rectangle(bounds.X + 1, bounds.Y + 213, bounds.Width - 2, bounds.Height - 214);
+            Rectangle poster = new Rectangle(bounds.X + 1, bounds.Y + 1, bounds.Width - 2, 258);
+            Rectangle information = new Rectangle(bounds.X + 1, bounds.Y + 263, bounds.Width - 2, bounds.Height - 264);
             Color accent = TypeColor(item.Type);
             using (GraphicsPath path = Rounded(bounds, 13))
             using (LinearGradientBrush cardFill = new LinearGradientBrush(bounds, Color.FromArgb(30, 26, 39), Color.FromArgb(18, 16, 25), 90F))
@@ -1874,6 +1874,7 @@ namespace XenaTV.Windows
         private readonly Label _status = new Label();
         private readonly Label _playerStatus = new Label();
         private readonly Panel _video = new Panel();
+        private TableLayoutPanel _playerLayout;
         private Button _playPauseButton;
         private Button _fullScreenButton;
         private Form _fullScreenForm;
@@ -1970,8 +1971,9 @@ namespace XenaTV.Windows
             TableLayoutPanel content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(22, 12, 22, 12) };
             content.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
             content.RowStyles.Add(new RowStyle(SizeType.Absolute, 140));
-            content.RowStyles.Add(new RowStyle(SizeType.Percent, 66));
-            content.RowStyles.Add(new RowStyle(SizeType.Percent, 34));
+            // Give the video a real viewing area; the catalog remains scrollable above it.
+            content.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
+            content.RowStyles.Add(new RowStyle(SizeType.Percent, 58));
             body.Controls.Add(content, 1, 0);
 
             FlowLayoutPanel toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 5, 0, 4) };
@@ -2017,8 +2019,10 @@ namespace XenaTV.Windows
             content.Controls.Add(_grid, 0, 2);
 
             TableLayoutPanel player = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Color.FromArgb(5, 5, 8), Margin = new Padding(0, 9, 0, 0), Padding = new Padding(1) };
+            _playerLayout = player;
             player.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); player.RowStyles.Add(new RowStyle(SizeType.Absolute, 46)); player.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
-            _video.Dock = DockStyle.Fill; _video.BackColor = Color.Black;
+            _video.Dock = DockStyle.Fill; _video.BackColor = Color.Black; _video.Margin = Padding.Empty;
+            _video.DoubleClick += delegate { if (_fullScreenForm != null) CloseFullScreen(true); };
             player.Controls.Add(_video, 0, 0);
             FlowLayoutPanel controls = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(18, 16, 25), Padding = new Padding(8, 6, 8, 5), WrapContents = false };
             _playPauseButton = StyledButton("▶ / ⏸", false);
@@ -2067,45 +2071,102 @@ namespace XenaTV.Windows
         {
             if (_fullScreenForm != null && !_fullScreenForm.IsDisposed) { CloseFullScreen(true); return; }
             if (!LibVlcPlayer.Available) { _playerStatus.Text = "Inicie uma reprodução antes de abrir a tela cheia."; return; }
+            if (_playerLayout == null || _video.IsDisposed) return;
+
             Form screen = new Form {
-                Text = "XenaTV · Reprodução", FormBorderStyle = FormBorderStyle.None,
-                StartPosition = FormStartPosition.Manual, Bounds = Screen.FromControl(this).Bounds,
-                BackColor = Color.Black, KeyPreview = true, ShowInTaskbar = false
+                Text = "XenaTV · Reprodução",
+                FormBorderStyle = FormBorderStyle.None,
+                StartPosition = FormStartPosition.Manual,
+                Bounds = Screen.FromControl(this).Bounds,
+                BackColor = Color.Black,
+                KeyPreview = true,
+                ShowInTaskbar = false,
+                TopMost = true
             };
-            Panel surface = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black, TabStop = true };
-            screen.Controls.Add(surface);
+
             _fullScreenForm = screen;
-            _fullScreenVideo = surface;
+            _fullScreenVideo = _video;
+
+            // Keep the exact same WinForms video surface/ HWND that LibVLC is already
+            // rendering into. Rebinding libvlc_media_player_set_hwnd while playback is
+            // active can leave the renderer attached to the old target (black screen).
+            screen.FormClosing += delegate { RestoreVideoSurface(screen); };
             screen.KeyDown += delegate(object sender, KeyEventArgs e) {
-                if (e.KeyCode == Keys.Escape || e.KeyCode == Keys.F11) { e.Handled = true; CloseFullScreen(true); }
-                else if (e.KeyCode == Keys.Space) { LibVlcPlayer.Pause(); e.Handled = true; }
+                if (e.KeyCode == Keys.Escape || e.KeyCode == Keys.F11)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    CloseFullScreen(true);
+                }
+                else if (e.KeyCode == Keys.Space)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    LibVlcPlayer.Pause();
+                }
             };
-            surface.DoubleClick += delegate { CloseFullScreen(true); };
             screen.FormClosed += delegate {
                 if (Object.ReferenceEquals(_fullScreenForm, screen))
                 {
                     _fullScreenForm = null;
                     _fullScreenVideo = null;
-                    if (!IsDisposed && _video.IsHandleCreated) LibVlcPlayer.SetVideoOutput(_video.Handle);
-                    if (_fullScreenButton != null && !_fullScreenButton.IsDisposed) _fullScreenButton.Text = "TELA CHEIA";
                 }
+                if (_fullScreenButton != null && !_fullScreenButton.IsDisposed)
+                    _fullScreenButton.Text = "TELA CHEIA";
             };
-            screen.Show(this);
-            surface.CreateControl();
-            LibVlcPlayer.SetVideoOutput(surface.Handle);
-            surface.Focus();
-            _fullScreenButton.Text = "SAIR TELA CHEIA";
+
+            try
+            {
+                _playerLayout.Controls.Remove(_video);
+                screen.Controls.Add(_video);
+                _video.Dock = DockStyle.Fill;
+                _video.Margin = Padding.Empty;
+                screen.Show(this);
+                screen.Activate();
+                screen.Focus();
+                _fullScreenButton.Text = "SAIR TELA CHEIA";
+            }
+            catch
+            {
+                RestoreVideoSurface(screen);
+                _fullScreenForm = null;
+                _fullScreenVideo = null;
+                try { if (!screen.IsDisposed) screen.Close(); } catch { }
+                throw;
+            }
+        }
+
+        private void RestoreVideoSurface(Form screen)
+        {
+            if (_video == null || _video.IsDisposed || _playerLayout == null || _playerLayout.IsDisposed) return;
+            if (Object.ReferenceEquals(_video.Parent, _playerLayout)) return;
+
+            try
+            {
+                if (_video.Parent != null) _video.Parent.Controls.Remove(_video);
+                _video.Dock = DockStyle.Fill;
+                _video.Margin = Padding.Empty;
+                _playerLayout.Controls.Add(_video, 0, 0);
+                _video.BringToFront();
+                _playerLayout.PerformLayout();
+            }
+            catch (Exception ex)
+            {
+                AppDiagnostics.Write("fullscreen-restore-surface", ex);
+            }
         }
 
         private void CloseFullScreen(bool restoreFocus)
         {
             Form screen = _fullScreenForm;
             if (screen == null || screen.IsDisposed) return;
-            if (_video.IsHandleCreated) LibVlcPlayer.SetVideoOutput(_video.Handle);
+
+            RestoreVideoSurface(screen);
             _fullScreenForm = null;
             _fullScreenVideo = null;
             screen.Close();
-            if (_fullScreenButton != null && !_fullScreenButton.IsDisposed) _fullScreenButton.Text = "TELA CHEIA";
+            if (_fullScreenButton != null && !_fullScreenButton.IsDisposed)
+                _fullScreenButton.Text = "TELA CHEIA";
             if (restoreFocus && !IsDisposed) Activate();
         }
 
@@ -2589,6 +2650,13 @@ namespace XenaTV.Windows
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
+            if (e.KeyCode == Keys.F11)
+            {
+                ToggleFullScreen();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
             if (e.KeyCode == Keys.Escape && !String.IsNullOrEmpty(_search.Text))
             {
                 _search.Clear(); e.Handled = true;
