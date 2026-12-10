@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -1921,7 +1922,7 @@ namespace XenaTV.Windows
                 _playerStatus.ForeColor = Color.FromArgb(183, 174, 198);
             };
             _playerStatus.AutoSize = false; _playerStatus.Width = 450; _playerStatus.Height = 31; _playerStatus.TextAlign = ContentAlignment.MiddleLeft; _playerStatus.ForeColor = Color.FromArgb(183, 174, 198);
-            controls.SizeChanged += delegate { _playerStatus.Width = Math.Max(120, controls.ClientSize.Width - 260); };
+            controls.SizeChanged += delegate { _playerStatus.Width = Math.Max(120, controls.ClientSize.Width - 380); };
             _fullScreenButton = StyledButton("TELA CHEIA", false); _fullScreenButton.Width = 112;
             _fullScreenButton.Click += delegate { ToggleFullScreen(); };
             controls.Controls.Add(_playPauseButton); controls.Controls.Add(stop); controls.Controls.Add(_fullScreenButton); controls.Controls.Add(_playerStatus);
