@@ -78,6 +78,7 @@ fn desserializar_cache_catalogo(texto: &str) -> Result<catalogo::Catalogo, Strin
 }
 
 const ESTADO_MAGIC: &[u8] = b"XENATV-AESGCM-DPAPI-1\0";
+const LIMITE_ESTADO_PROTEGIDO_BYTES: u64 = 130 * 1024 * 1024;
 const ESTADO_MAGIC_LEGADO: &[u8] = b"XENATV-DPAPI-1\0";
 const TAMANHO_CHAVE_AES: usize = 32;
 const TAMANHO_NONCE_AES: usize = 12;
@@ -85,6 +86,12 @@ const TAMANHO_MAXIMO_CHAVE_PROTEGIDA: usize = 4096;
 const LIMITE_LEGADO_DPAPI: usize = 1024 * 1024;
 
 fn ler_arquivo_estado(path: &std::path::Path) -> Result<String, String> {
+    let tamanho = std::fs::metadata(path)
+        .map_err(|_| "Não foi possível verificar o arquivo de estado protegido.".to_string())?
+        .len();
+    if tamanho > LIMITE_ESTADO_PROTEGIDO_BYTES {
+        return Err("O arquivo de estado protegido ultrapassa o limite de segurança.".into());
+    }
     let bytes = std::fs::read(path)
         .map_err(|_| "Não foi possível ler o arquivo de estado protegido.".to_string())?;
 
@@ -579,7 +586,8 @@ impl XenaTv {
 
     fn iniciar_restauracao_guia(&mut self) {
         let caminho = Self::caminho_cache_guia();
-        if !caminho.exists() {
+        let backup = caminho.with_extension("bak");
+        if !caminho.exists() && !backup.exists() {
             return;
         }
 
@@ -588,13 +596,14 @@ impl XenaTv {
             .name("xenatv-epg-cache".into())
             .spawn(move || {
                 let resultado = (|| {
-                    let tamanho = std::fs::metadata(&caminho)
-                        .map_err(|erro| format!("Não foi possível verificar o cache XMLTV: {erro}"))?
-                        .len();
-                    if tamanho > LIMITE_CACHE_GUIA_BYTES {
-                        return Err("O cache XMLTV ultrapassa o limite seguro de 128 MB.".into());
-                    }
-                    let texto = ler_arquivo_estado(&caminho)?;
+                    let (texto, arquivo_encontrado) = ler_estado_protegido(&caminho);
+                    let texto = texto.ok_or_else(|| {
+                        if arquivo_encontrado {
+                            "Não foi possível restaurar o cache XMLTV protegido nem sua cópia de segurança.".to_string()
+                        } else {
+                            "O cache XMLTV protegido não foi encontrado.".to_string()
+                        }
+                    })?;
                     let cache: CacheGuia = serde_json::from_str(&texto)
                         .map_err(|_| "O cache XMLTV protegido está inválido.".to_string())?;
                     if cache.versao != VERSAO_CACHE_GUIA {
