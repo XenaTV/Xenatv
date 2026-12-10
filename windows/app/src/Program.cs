@@ -4563,7 +4563,7 @@ namespace XenaTV.Windows
                 Check(parsedEpg.ContainsKey("news.id") && parsedEpg["news.id"].Count == 2 &&
                     parsedEpg["news.id"][0].Title == "Jornal da Noite" &&
                     parsedEpg["news.id"][0].Description == "Resumo do dia",
-                    "parser XMLTV associa canais, prioriza título em português e lê descrição");
+                    "parser XMLTV associa canais, prioriza título em português e lê descrição", ref failures);
                 bool epgDtdRejected = false;
                 try
                 {
