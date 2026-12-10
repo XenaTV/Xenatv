@@ -3588,9 +3588,10 @@ namespace XenaTV.Windows
 
             Task.Run(() => EpgCatalog.Load(sources, token), token).ContinueWith(task =>
             {
-                if (Object.ReferenceEquals(_epgLoadCancellation, current)) _epgLoadCancellation = null;
+                bool isLatestRequest = Object.ReferenceEquals(_epgLoadCancellation, current);
+                if (isLatestRequest) _epgLoadCancellation = null;
                 current.Dispose();
-                if (IsDisposed || _closing) return;
+                if (IsDisposed || _closing || !isLatestRequest) return;
                 if (task.IsCanceled) return;
                 if (task.IsFaulted)
                 {
