@@ -3,7 +3,7 @@ use reqwest::blocking::Client;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     io::Read,
-    sync::{mpsc::{self, Receiver, Sender, TryRecvError}, Arc, Mutex},
+    sync::mpsc::{self, Receiver, Sender, TryRecvError},
     time::Duration,
 };
 
@@ -25,8 +25,7 @@ pub struct LogoCache {
 
 impl Default for LogoCache {
     fn default() -> Self {
-        let (tx_pedidos, rx_pedidos) = mpsc::channel::<String>();
-        let rx_pedidos = Arc::new(Mutex::new(rx_pedidos));
+        let (tx_pedidos, rx_pedidos) = crossbeam_channel::unbounded::<String>();
         let (tx_resultados, rx_resultados) = mpsc::channel::<Resultado>();
 
         let cliente = Client::builder()
@@ -38,21 +37,15 @@ impl Default for LogoCache {
 
         if let Some(cliente) = cliente {
             for indice in 0..3 {
-                let rx = Arc::clone(&rx_pedidos);
+                let rx = rx_pedidos.clone();
                 let tx = tx_resultados.clone();
                 let http = cliente.clone();
                 let _ = std::thread::Builder::new()
                     .name(format!("xenatv-logo-{indice}"))
                     .spawn(move || loop {
-                        let url = {
-                            let bloqueio = match rx.lock() {
-                                Ok(bloqueio) => bloqueio,
-                                Err(_) => return,
-                            };
-                            match bloqueio.recv() {
-                                Ok(url) => url,
-                                Err(_) => return,
-                            }
+                        let url = match rx.recv() {
+                            Ok(url) => url,
+                            Err(_) => return,
                         };
 
                         let resultado = baixar_logo(&http, &url);
