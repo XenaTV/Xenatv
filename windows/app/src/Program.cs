@@ -3657,7 +3657,16 @@ namespace XenaTV.Windows
                     ItemKey = entry.ItemKey, PositionMs = entry.PositionMs,
                     DurationMs = entry.DurationMs, UpdatedUtcTicks = entry.UpdatedUtcTicks
                 }).ToList();
-            Task.Run(() => PlaybackProgressStore.Save(snapshot));
+            if (force)
+            {
+                try { PlaybackProgressStore.Save(snapshot); }
+                catch (Exception ex) { AppDiagnostics.Write("playback-progress-save", ex); }
+            }
+            else
+                Task.Run(() => {
+                    try { PlaybackProgressStore.Save(snapshot); }
+                    catch (Exception ex) { AppDiagnostics.Write("playback-progress-save", ex); }
+                });
         }
 
         private void _playerPauseReset()
