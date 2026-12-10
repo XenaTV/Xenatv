@@ -3960,7 +3960,12 @@ namespace XenaTV.Windows
             try
             {
                 Source prior = _state.Sources.FirstOrDefault(s => SourceIdentity.Same(s, incoming));
-                if (prior != null) incoming.Id = prior.Id;
+                if (prior != null)
+                {
+                    incoming.Id = prior.Id;
+                    if (String.IsNullOrWhiteSpace(incoming.EpgAddress))
+                        incoming.EpgAddress = prior.EpgAddress;
+                }
                 List<CatalogItem> imported = await Task.Run(() => CatalogImport.Import(incoming, importToken, ReportImportProgress));
                 importToken.ThrowIfCancellationRequested();
                 if (imported.Count == 0) throw new InvalidDataException("A fonte não retornou itens importáveis.");
