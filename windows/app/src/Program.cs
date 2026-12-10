@@ -1999,6 +1999,7 @@ namespace XenaTV.Windows
         private TableLayoutPanel _contentLayout;
         private Panel _heroPanel;
         private TableLayoutPanel _guideHost;
+        private TableLayoutPanel _guidePreviewLayout;
         private FlowLayoutPanel _guideCategoryList;
         private ListView _guideChannels;
         private Label _guidePreviewTitle;
@@ -2393,6 +2394,7 @@ namespace XenaTV.Windows
 
             Panel preview = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(8, 7, 12), Padding = new Padding(9) };
             TableLayoutPanel previewLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
+            _guidePreviewLayout = previewLayout;
             previewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
             previewLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             previewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
@@ -2438,7 +2440,14 @@ namespace XenaTV.Windows
             if (_grid != null) _grid.Visible = !liveGuide;
             if (_category != null) _category.Visible = !liveGuide;
 
-            if (_contentLayout != null && _playerLayout != null && !liveGuide)
+            if (liveGuide && _guidePreviewLayout != null && _playerLayout != null)
+            {
+                if (!Object.ReferenceEquals(_playerLayout.Parent, _guidePreviewLayout))
+                    _guidePreviewLayout.Controls.Add(_playerLayout, 0, 1);
+                _guidePreviewLayout.SetRowSpan(_playerLayout, 1);
+                _playerLayout.Visible = true;
+            }
+            else if (_contentLayout != null && _playerLayout != null)
             {
                 if (!Object.ReferenceEquals(_playerLayout.Parent, _contentLayout))
                     _contentLayout.Controls.Add(_playerLayout, 0, 3);
