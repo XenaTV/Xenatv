@@ -380,10 +380,10 @@ mod tests {
     #[test]
     fn combina_catalogos_sem_alterar_origem_ou_descartar_duplicados() {
         let origem = Catalogo::from_m3u(
-            "#EXTM3U\\n#EXTINF:-1 group-title=\"Origem\",Canal\\nhttps://a.invalid/1\\n"
+            "#EXTM3U\n#EXTINF:-1 group-title=\"Origem\",Canal\nhttps://a.invalid/1\n"
         );
         let novos = Catalogo::from_m3u(
-            "#EXTM3U\\n#EXTINF:-1 group-title=\"Origem\",Canal\\nhttps://a.invalid/2\\n"
+            "#EXTM3U\n#EXTINF:-1 group-title=\"Origem\",Canal\nhttps://a.invalid/2\n"
         );
 
         let combinado = origem.combinado_com(&novos);
