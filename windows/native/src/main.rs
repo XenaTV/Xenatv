@@ -531,7 +531,12 @@ impl XenaTv {
     }
 
     fn remover_token_jogos(&mut self) {
+        if self.buscar_jogos_em_andamento.is_some() {
+            self.jogos_status = "Aguarde a consulta terminar antes de remover a chave.".into();
+            return;
+        }
         self.jogos_token.clear();
+        self.jogos_lista.clear();
         let caminho = Self::caminho_token_jogos();
         let mut falha = None;
         for arquivo in [caminho.clone(), caminho.with_extension("bak"), caminho.with_extension("tmp")] {
@@ -1936,7 +1941,7 @@ impl XenaTv {
                             if ui.add_enabled(!self.jogos_token.trim().is_empty() && self.buscar_jogos_em_andamento.is_none(), egui::Button::new("↻ Atualizar jogos")).clicked() {
                                 self.buscar_jogos();
                             }
-                            if ui.add_enabled(!self.jogos_token.is_empty(), egui::Button::new("Remover chave")).clicked() {
+                            if ui.add_enabled(!self.jogos_token.is_empty() && self.buscar_jogos_em_andamento.is_none(), egui::Button::new("Remover chave")).clicked() {
                                 self.remover_token_jogos();
                             }
                             if self.buscar_jogos_em_andamento.is_some() {
@@ -1963,8 +1968,9 @@ impl XenaTv {
                                                 });
                                             });
                                             ui.label(RichText::new(partida.competicao_nome()).size(10.0).color(Color32::from_rgb(174,169,190)));
+                                            let largura_mandante = (ui.available_width() * 0.40).max(100.0);
                                             ui.horizontal(|ui| {
-                                                ui.add_sized([ui.available_width() * 0.40, 28.0], egui::Label::new(RichText::new(partida.mandante_nome()).strong().color(Color32::WHITE)));
+                                                ui.add_sized([largura_mandante, 28.0], egui::Label::new(RichText::new(partida.mandante_nome()).strong().color(Color32::WHITE)));
                                                 ui.label(RichText::new(partida.placar_ou_vs()).size(17.0).strong().color(Color32::WHITE));
                                                 ui.label(RichText::new(partida.visitante_nome()).strong().color(Color32::WHITE));
                                             });
