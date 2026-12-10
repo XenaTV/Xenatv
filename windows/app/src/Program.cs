@@ -379,6 +379,7 @@ namespace XenaTV.Windows
                 result = ReplaceSecret(result, source.UserName);
                 result = ReplaceSecret(result, source.Address);
                 result = ReplaceSecret(result, source.Referer);
+                result = ReplaceSecret(result, source.EpgAddress);
             }
             if (item != null)
             {
@@ -754,6 +755,28 @@ namespace XenaTV.Windows
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 string line = raw.Trim();
+                if (line.StartsWith("#EXTM3U", StringComparison.OrdinalIgnoreCase) && String.IsNullOrWhiteSpace(source.EpgAddress))
+                {
+                    foreach (Match headerAttribute in Attribute.Matches(line))
+                    {
+                        string attributeName = headerAttribute.Groups[1].Value;
+                        if (!attributeName.Equals("url-tvg", StringComparison.OrdinalIgnoreCase) &&
+                            !attributeName.Equals("x-tvg-url", StringComparison.OrdinalIgnoreCase) &&
+                            !attributeName.Equals("tvg-url", StringComparison.OrdinalIgnoreCase) &&
+                            !attributeName.Equals("epg-url", StringComparison.OrdinalIgnoreCase)) continue;
+                        string epgAddress = headerAttribute.Groups[2].Value.Trim();
+                        Uri epgUri;
+                        if (!Uri.TryCreate(epgAddress, UriKind.Absolute, out epgUri))
+                        {
+                            Uri playlistUri;
+                            if (source.Kind == "M3U_URL" && Uri.TryCreate(source.Address, UriKind.Absolute, out playlistUri))
+                                Uri.TryCreate(playlistUri, epgAddress, out epgUri);
+                        }
+                        if (epgUri != null && (epgUri.Scheme == Uri.UriSchemeHttp || epgUri.Scheme == Uri.UriSchemeHttps))
+                            source.EpgAddress = epgUri.AbsoluteUri;
+                        if (!String.IsNullOrWhiteSpace(source.EpgAddress)) break;
+                    }
+                }
                 if (line.StartsWith("#EXTINF", StringComparison.OrdinalIgnoreCase))
                 {
                     int comma = FindExtinfSeparator(line);
@@ -3830,7 +3853,7 @@ namespace XenaTV.Windows
             using (M3uUrlDialog dialog = new M3uUrlDialog())
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                Source source = new Source { Id = Guid.NewGuid().ToString("N"), Kind = "M3U_URL", Name = dialog.SourceName, Address = dialog.Address, UserAgent = dialog.UserAgent, Referer = dialog.Referer };
+                Source source = new Source { Id = Guid.NewGuid().ToString("N"), Kind = "M3U_URL", Name = dialog.SourceName, Address = dialog.Address, UserAgent = dialog.UserAgent, Referer = dialog.Referer, EpgAddress = dialog.EpgAddress };
                 await ImportSourceAsync(source);
             }
         }
@@ -3840,7 +3863,7 @@ namespace XenaTV.Windows
             using (XtreamDialog dialog = new XtreamDialog())
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                Source source = new Source { Id = Guid.NewGuid().ToString("N"), Kind = "XTREAM", Name = dialog.SourceName, Address = dialog.Address, UserName = dialog.UserName, Secret = dialog.Secret, UserAgent = dialog.UserAgent, Referer = dialog.Referer };
+                Source source = new Source { Id = Guid.NewGuid().ToString("N"), Kind = "XTREAM", Name = dialog.SourceName, Address = dialog.Address, UserName = dialog.UserName, Secret = dialog.Secret, UserAgent = dialog.UserAgent, Referer = dialog.Referer, EpgAddress = dialog.EpgAddress };
                 await ImportSourceAsync(source);
             }
         }
@@ -4266,18 +4289,21 @@ namespace XenaTV.Windows
         private readonly TextBox _address = new TextBox();
         private readonly TextBox _agent = new TextBox();
         private readonly TextBox _referer = new TextBox();
+        private readonly TextBox _epgAddress = new TextBox();
         public string SourceName { get { return _name.Text.Trim(); } }
         public string Address { get { return _address.Text.Trim(); } }
         public string UserAgent { get { return _agent.Text.Trim(); } }
         public string Referer { get { return _referer.Text.Trim(); } }
+        public string EpgAddress { get { return _epgAddress.Text.Trim(); } }
 
         public M3uUrlDialog()
         {
-            Text = "Adicionar playlist M3U por endereço"; Width = 620; Height = 330; StartPosition = FormStartPosition.CenterParent;
+            Text = "Adicionar playlist M3U por endereço"; Width = 620; Height = 390; StartPosition = FormStartPosition.CenterParent;
             BackColor = Color.FromArgb(18, 16, 26); ForeColor = Color.White; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
-            TableLayoutPanel layout = DialogHelpers.DialogLayout(this, 4);
+            TableLayoutPanel layout = DialogHelpers.DialogLayout(this, 5);
             DialogHelpers.AddField(layout, "Nome da fonte", _name);
             DialogHelpers.AddField(layout, "Endereço M3U", _address);
+            DialogHelpers.AddField(layout, "XMLTV / EPG URL (opcional)", _epgAddress);
             DialogHelpers.AddField(layout, "User-Agent (opcional)", _agent);
             DialogHelpers.AddField(layout, "Referer (opcional)", _referer);
             DialogHelpers.AddButtons(layout);
@@ -4292,23 +4318,26 @@ namespace XenaTV.Windows
         private readonly TextBox _secret = new TextBox();
         private readonly TextBox _agent = new TextBox();
         private readonly TextBox _referer = new TextBox();
+        private readonly TextBox _epgAddress = new TextBox();
         public string SourceName { get { return _name.Text.Trim(); } }
         public string Address { get { return _address.Text.Trim(); } }
         public string UserName { get { return _user.Text.Trim(); } }
         public string Secret { get { return _secret.Text; } }
         public string UserAgent { get { return _agent.Text.Trim(); } }
         public string Referer { get { return _referer.Text.Trim(); } }
+        public string EpgAddress { get { return _epgAddress.Text.Trim(); } }
 
         public XtreamDialog()
         {
-            Text = "Adicionar Xtream Codes"; Width = 620; Height = 430; StartPosition = FormStartPosition.CenterParent;
+            Text = "Adicionar Xtream Codes"; Width = 620; Height = 490; StartPosition = FormStartPosition.CenterParent;
             BackColor = Color.FromArgb(18, 16, 26); ForeColor = Color.White; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
             _secret.PasswordChar = '●';
-            TableLayoutPanel layout = DialogHelpers.DialogLayout(this, 6);
+            TableLayoutPanel layout = DialogHelpers.DialogLayout(this, 7);
             DialogHelpers.AddField(layout, "Nome da fonte", _name);
             DialogHelpers.AddField(layout, "Servidor/base (ex.: https://host:porta)", _address);
             DialogHelpers.AddField(layout, "Usuário", _user);
             DialogHelpers.AddField(layout, "Senha", _secret);
+            DialogHelpers.AddField(layout, "XMLTV / EPG URL (opcional)", _epgAddress);
             DialogHelpers.AddField(layout, "User-Agent (opcional)", _agent);
             DialogHelpers.AddField(layout, "Referer (opcional)", _referer);
             DialogHelpers.AddButtons(layout);
