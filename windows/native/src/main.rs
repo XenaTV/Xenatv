@@ -671,7 +671,7 @@ impl XenaTv {
             return;
         }
         if let Some(caminho) = rfd::FileDialog::new()
-            .add_filter("Guia XMLTV", &["xml", "xmltv"])
+            .add_filter("Guia XMLTV", &["xml", "xmltv", "gz"])
             .pick_file()
         {
             self.iniciar_importacao_epg(move || {
@@ -681,9 +681,9 @@ impl XenaTv {
                 if tamanho > LIMITE_CACHE_GUIA_BYTES {
                     return Err("O arquivo XMLTV ultrapassa o limite de 128 MB.".into());
                 }
-                let xml = std::fs::read_to_string(&caminho)
+                let bytes = std::fs::read(&caminho)
                     .map_err(|erro| format!("Não foi possível ler o arquivo XMLTV: {erro}"))?;
-                let guia = epg::parsear_xmltv(&xml)?;
+                let guia = epg::parsear_xmltv_bytes(&bytes)?;
                 Self::preparar_resultado_guia(guia)
             });
         }
