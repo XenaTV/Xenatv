@@ -2235,6 +2235,10 @@ namespace XenaTV.Windows
         private bool _guideUpdatingList;
         private Button _playPauseButton;
         private Button _fullScreenButton;
+        private readonly TrackBar _seekBar = new TrackBar();
+        private readonly Label _elapsedTime = new Label();
+        private readonly Label _durationTime = new Label();
+        private bool _seekDragging;
         private Form _fullScreenForm;
         private Panel _fullScreenVideo;
         private readonly Timer _filterTimer = new Timer();
@@ -2385,12 +2389,50 @@ namespace XenaTV.Windows
             _grid.ItemReclassifyRequested += async delegate(CatalogItem item, string type) { await ReclassifyItemAsync(item, type); };
             content.Controls.Add(_grid, 0, 2);
 
-            TableLayoutPanel player = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Color.FromArgb(5, 5, 8), Margin = new Padding(0, 9, 0, 0), Padding = new Padding(1) };
+            TableLayoutPanel player = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, BackColor = Color.FromArgb(5, 5, 8), Margin = new Padding(0, 9, 0, 0), Padding = new Padding(1) };
             _playerLayout = player;
-            player.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); player.RowStyles.Add(new RowStyle(SizeType.Absolute, 46)); player.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            player.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            player.RowStyles.Add(new RowStyle(SizeType.Absolute, 29));
+            player.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+            player.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
             _video.Dock = DockStyle.Fill; _video.BackColor = Color.Black; _video.Margin = Padding.Empty;
             _video.DoubleClick += delegate { if (_fullScreenForm != null) CloseFullScreen(true); };
             player.Controls.Add(_video, 0, 0);
+
+            TableLayoutPanel seekPanel = new TableLayoutPanel {
+                Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
+                BackColor = Color.FromArgb(13, 11, 19), Padding = new Padding(8, 0, 8, 0), Margin = Padding.Empty
+            };
+            seekPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
+            seekPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            seekPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
+            _elapsedTime.Text = "0:00";
+            _elapsedTime.Dock = DockStyle.Fill; _elapsedTime.TextAlign = ContentAlignment.MiddleCenter;
+            _elapsedTime.ForeColor = Color.FromArgb(184, 174, 201); _elapsedTime.Font = new Font("Segoe UI", 7.5F);
+            _durationTime.Text = "--:--";
+            _durationTime.Dock = DockStyle.Fill; _durationTime.TextAlign = ContentAlignment.MiddleCenter;
+            _durationTime.ForeColor = Color.FromArgb(184, 174, 201); _durationTime.Font = new Font("Segoe UI", 7.5F);
+            _seekBar.Dock = DockStyle.Fill; _seekBar.Minimum = 0; _seekBar.Maximum = 1000;
+            _seekBar.SmallChange = 1; _seekBar.LargeChange = 25; _seekBar.TickStyle = TickStyle.None;
+            _seekBar.AutoSize = false; _seekBar.Height = 25; _seekBar.Enabled = false;
+            _seekBar.BackColor = Color.FromArgb(13, 11, 19);
+            _seekBar.MouseDown += delegate { _seekDragging = true; };
+            _seekBar.MouseUp += delegate { _seekDragging = false; SeekToSliderPosition(); };
+            _seekBar.KeyUp += delegate(object sender, KeyEventArgs e) {
+                if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Right || e.KeyCode == Keys.Home || e.KeyCode == Keys.End)
+                    SeekToSliderPosition();
+            };
+            _seekBar.ValueChanged += delegate {
+                if (_seekDragging && _playingItem != null) {
+                    long length = LibVlcPlayer.LengthMs();
+                    if (length > 0) _elapsedTime.Text = FormatProgressTime(SeekTimeForValue(_seekBar.Value, length));
+                }
+            };
+            seekPanel.Controls.Add(_elapsedTime, 0, 0);
+            seekPanel.Controls.Add(_seekBar, 1, 0);
+            seekPanel.Controls.Add(_durationTime, 2, 0);
+            player.Controls.Add(seekPanel, 0, 1);
+
             FlowLayoutPanel controls = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(18, 16, 25), Padding = new Padding(8, 6, 8, 5), WrapContents = false };
             _playPauseButton = StyledButton("▶ / ⏸", false);
             _playPauseButton.Width = 112;
@@ -2409,9 +2451,9 @@ namespace XenaTV.Windows
             _fullScreenButton = StyledButton("TELA CHEIA", false); _fullScreenButton.Width = 112;
             _fullScreenButton.Click += delegate { ToggleFullScreen(); };
             controls.Controls.Add(_playPauseButton); controls.Controls.Add(stop); controls.Controls.Add(_fullScreenButton); controls.Controls.Add(_playerStatus);
-            player.Controls.Add(controls, 0, 1);
+            player.Controls.Add(controls, 0, 2);
             _status.Dock = DockStyle.Fill; _status.ForeColor = Color.FromArgb(151, 143, 167);
-            player.Controls.Add(_status, 0, 2);
+            player.Controls.Add(_status, 0, 3);
             content.Controls.Add(player, 0, 3);
             _guideHost = BuildSmartGuide();
             content.Controls.Add(_guideHost, 0, 2);
@@ -2795,6 +2837,61 @@ namespace XenaTV.Windows
             if (milliseconds < 0) milliseconds = 0;
             TimeSpan value = TimeSpan.FromMilliseconds(milliseconds);
             return value.TotalHours >= 1 ? value.ToString(@"h\:mm\:ss") : value.ToString(@"m\:ss");
+        }
+
+        internal static int TimeToSeekValue(long positionMs, long durationMs)
+        {
+            if (durationMs <= 0) return 0;
+            long clamped = Math.Max(0, Math.Min(durationMs, positionMs));
+            return (int)Math.Max(0, Math.Min(1000, clamped * 1000L / durationMs));
+        }
+
+        internal static long SeekTimeForValue(int value, long durationMs)
+        {
+            if (durationMs <= 0) return 0;
+            int clamped = Math.Max(0, Math.Min(1000, value));
+            return durationMs * clamped / 1000L;
+        }
+
+        private void SeekToSliderPosition()
+        {
+            if (_playingItem == null || !LibVlcPlayer.Available) return;
+            long duration = LibVlcPlayer.LengthMs();
+            if (duration <= 0) return;
+            LibVlcPlayer.SetTimeMs(SeekTimeForValue(_seekBar.Value, duration));
+            RefreshSeekBar();
+        }
+
+        private void SeekBySeconds(int seconds)
+        {
+            if (_playingItem == null || !LibVlcPlayer.Available) return;
+            long duration = LibVlcPlayer.LengthMs();
+            long position = LibVlcPlayer.TimeMs();
+            if (position < 0) return;
+            long target = Math.Max(0, Math.Min(duration > 0 ? duration - 500 : Int64.MaxValue, position + seconds * 1000L));
+            LibVlcPlayer.SetTimeMs(target);
+        }
+
+        private void RefreshSeekBar()
+        {
+            if (_seekBar == null || _seekBar.IsDisposed) return;
+            long duration = LibVlcPlayer.LengthMs();
+            long position = LibVlcPlayer.TimeMs();
+            bool seekable = duration > 0 && position >= 0 && (_playingItem != null);
+            _seekBar.Enabled = seekable;
+            if (!seekable)
+            {
+                _elapsedTime.Text = "0:00";
+                _durationTime.Text = "--:--";
+                return;
+            }
+            if (!_seekDragging)
+            {
+                int value = TimeToSeekValue(position, duration);
+                if (_seekBar.Value != value) _seekBar.Value = value;
+            }
+            _elapsedTime.Text = FormatProgressTime(position);
+            _durationTime.Text = FormatProgressTime(duration);
         }
 
         private void DrawHomeConstellations(Graphics graphics, Rectangle bounds)
@@ -3777,6 +3874,7 @@ namespace XenaTV.Windows
         {
             if (!LibVlcPlayer.Available) return;
             UpdatePlaybackProgress();
+            RefreshSeekBar();
             int state = LibVlcPlayer.State();
             if (state == 1 || state == 2)
             {
@@ -3851,6 +3949,14 @@ namespace XenaTV.Windows
             if (e.KeyCode == Keys.F11)
             {
                 ToggleFullScreen();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
+            if ((e.KeyCode == Keys.Left || e.KeyCode == Keys.Right) && _playingItem != null &&
+                !(_search.Focused || _category.Focused || _grid.ContainsFocus || ActiveControl is TextBoxBase))
+            {
+                SeekBySeconds(e.KeyCode == Keys.Left ? -10 : 10);
                 e.Handled = true;
                 e.SuppressKeyPress = true;
                 return;
@@ -4266,6 +4372,17 @@ namespace XenaTV.Windows
                 Check(LibVlcPlayer.PauseCommandForState(4) == 0, "controle do player retoma quando está pausado", ref failures);
                 Check(LibVlcPlayer.PauseCommandForState(1) == -1 && LibVlcPlayer.PauseCommandForState(7) == -1,
                     "controle do player ignora estados de abertura e erro", ref failures);
+                Check(MainForm.TimeToSeekValue(0, 100000) == 0 &&
+                    MainForm.TimeToSeekValue(50000, 100000) == 500 &&
+                    MainForm.TimeToSeekValue(150000, 100000) == 1000,
+                    "barra de reprodução converte posição para escala de 0 a 1000 com limites", ref failures);
+                Check(MainForm.SeekTimeForValue(0, 100000) == 0 &&
+                    MainForm.SeekTimeForValue(500, 100000) == 50000 &&
+                    MainForm.SeekTimeForValue(1000, 100000) == 100000 &&
+                    MainForm.SeekTimeForValue(1500, 100000) == 100000,
+                    "barra de reprodução converte escala para tempo e limita valores", ref failures);
+                Check(MainForm.SeekTimeForValue(500, 0) == 0 && MainForm.TimeToSeekValue(100, 0) == 0,
+                    "barra de reprodução trata duração desconhecida sem divisão por zero", ref failures);
                 AppState testState = new AppState();
                 testState.Sources.Add(new Source { Id = "fake", Name = "Fonte fictícia", Secret = "senha-falsa" });
                 testState.Items.AddRange(items);
