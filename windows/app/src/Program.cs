@@ -2480,6 +2480,9 @@ namespace XenaTV.Windows
         private Panel _heroPanel;
         private TableLayoutPanel _homeHost;
         private Panel _homeHeroPanel;
+        private readonly Timer _homeHeroTransitionTimer = new Timer();
+        private float _homeHeroFadeProgress = 1F;
+        private string _homeHeroFeaturedKey;
         private Label _homeHeroTitle;
         private Label _homeHeroSubtitle;
         private FlowLayoutPanel _homeEpisodeList;
@@ -2569,6 +2572,12 @@ namespace XenaTV.Windows
             _state = new AppState();
             _navigationTimer.Interval = 16;
             _navigationTimer.Tick += AnimateNavigationSelection;
+            _homeHeroTransitionTimer.Interval = 16;
+            _homeHeroTransitionTimer.Tick += delegate {
+                _homeHeroFadeProgress = Math.Min(1F, _homeHeroFadeProgress + 0.12F);
+                if (_homeHeroPanel != null && !_homeHeroPanel.IsDisposed) _homeHeroPanel.Invalidate();
+                if (_homeHeroFadeProgress >= 1F) _homeHeroTransitionTimer.Stop();
+            };
             BuildLayout();
             SetImportControls(false);
             _status.Text = "Carregando catálogo local em segundo plano…";
@@ -2793,7 +2802,7 @@ namespace XenaTV.Windows
             FormClosing += delegate {
                 CloseFullScreen(false);
                 _closing = true;
-                _filterTimer.Stop(); _playerTimer.Stop(); _epgUiTimer.Stop(); _navigationTimer.Stop();
+                _filterTimer.Stop(); _playerTimer.Stop(); _epgUiTimer.Stop(); _navigationTimer.Stop(); _homeHeroTransitionTimer.Stop();
                 if (_epgLoadCancellation != null) { _epgLoadCancellation.Cancel(); _epgLoadCancellation = null; }
                 if (_guideFilterCancellation != null) { _guideFilterCancellation.Cancel(); _guideFilterCancellation = null; }
                 PersistPlaybackProgress(true);
@@ -3009,6 +3018,12 @@ namespace XenaTV.Windows
                 using (LinearGradientBrush shade = new LinearGradientBrush(bounds, Color.FromArgb(225, 5, 5, 14), Color.FromArgb(36, 5, 5, 14), 0F))
                     e.Graphics.FillRectangle(shade, bounds);
                 DrawHomeConstellations(e.Graphics, bounds);
+                int transitionShade = (int)Math.Round((1F - _homeHeroFadeProgress) * 72F);
+                if (transitionShade > 0)
+                {
+                    using (SolidBrush fade = new SolidBrush(Color.FromArgb(transitionShade, 7, 5, 14)))
+                        e.Graphics.FillRectangle(fade, bounds);
+                }
                 using (Pen border = new Pen(Color.FromArgb(83, 153, 109, 220), 1F))
                     e.Graphics.DrawRectangle(border, 0, 0, bounds.Width - 1, bounds.Height - 1);
             };
@@ -3296,7 +3311,15 @@ namespace XenaTV.Windows
             List<CatalogItem> media = (_visible ?? new List<CatalogItem>())
                 .Where(item => item != null && (item.Type == "Movie" || item.Type == "Episode" || item.Type == "Series"))
                 .ToList();
-            _homeFeaturedItem = SelectFeaturedItem(media, _playingItem, _playbackProgress);
+            CatalogItem nextFeatured = SelectFeaturedItem(media, _playingItem, _playbackProgress);
+            string nextFeaturedKey = nextFeatured == null ? "" : ChannelGuideRules.Key(nextFeatured);
+            if (!String.Equals(_homeHeroFeaturedKey ?? "", nextFeaturedKey, StringComparison.Ordinal))
+            {
+                _homeHeroFeaturedKey = nextFeaturedKey;
+                _homeHeroFadeProgress = 0F;
+                _homeHeroTransitionTimer.Start();
+            }
+            _homeFeaturedItem = nextFeatured;
             _homeHeroTitle.Text = _homeFeaturedItem == null
                 ? "Sua próxima história começa aqui" : _homeFeaturedItem.Name ?? "Destaque da sua biblioteca";
             _homeHeroSubtitle.Text = _homeFeaturedItem == null
