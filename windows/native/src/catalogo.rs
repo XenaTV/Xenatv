@@ -352,7 +352,7 @@ mod tests {
 
     #[test]
     fn extgrp_antes_de_extinf_tambem_e_preservado() {
-        let m3u = "#EXTM3U\\n#EXTGRP:Notícias locais\\n#EXTINF:-1 tvg-name=\\\"Canal de teste\\\"\\nhttps://video.invalid/teste\\n";
+        let m3u = "#EXTM3U\n#EXTGRP:Notícias locais\n#EXTINF:-1 tvg-name=\"Canal de teste\"\nhttps://video.invalid/teste\n";
         let catalogo = Catalogo::from_m3u(m3u);
         assert_eq!(catalogo.canais.len(), 1);
         assert_eq!(catalogo.canais[0].grupo, "Notícias locais");
@@ -360,11 +360,15 @@ mod tests {
 
     #[test]
     fn grupo_com_filmes_e_series_entra_nas_duas_pastas() {
-        let m3u = "#EXTM3U\\n#EXTINF:-1 group-title=\\\"Filmes e Séries\\\",Coleção\\nhttps://video.invalid/colecao\\n";
+        let m3u = "#EXTM3U\n#EXTINF:-1 group-title=\"Filmes e Séries\",Coleção\nhttps://video.invalid/colecao\n";
         let catalogo = Catalogo::from_m3u(m3u);
         assert_eq!(catalogo.filtrar("Filmes", "").len(), 1);
         assert_eq!(catalogo.filtrar("Séries", "").len(), 1);
         assert_eq!(catalogo.filtrar("Filmes e Séries", "").len(), 1);
+        let pastas = catalogo.pastas();
+        assert_eq!(pastas.iter().find(|(nome, _)| nome == "Filmes").unwrap().1, 1);
+        assert_eq!(pastas.iter().find(|(nome, _)| nome == "Séries").unwrap().1, 1);
+        assert_eq!(pastas.iter().find(|(nome, _)| nome == "Filmes e Séries").unwrap().1, 1);
     }
 
     #[test]
