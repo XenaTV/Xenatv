@@ -7,7 +7,7 @@ This is an isolated native Windows prototype based on the SaimoWin architecture 
 - Transparent, always-on-top glass overlay designed to sit above the mpv video window.
 - M3U/M3U8 file picker and command-line import for local lists.
 - Parser preserves every entry and original group, duplicate names, channels without a group, quoted metadata with spaces, commas in display names and EXTGRP fallback.
-- Original source folders remain available alongside XenaTV category shortcuts.
+- Original source folders remain available alongside XenaTV category shortcuts; Films and Series are separate filters under the combined Films and Series navigation area.
 - Real folder counts, search across channel names/source groups and virtualized channel rows.
 - Channel selection starts or reuses mpv and sends loadfile through mpv JSON IPC over a Windows named pipe.
 - Pause/resume, stop and volume commands are connected to mpv.
