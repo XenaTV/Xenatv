@@ -52,6 +52,9 @@ As categorias padrão não são um filtro que exclui grupos desconhecidos: toda 
 - EPG/programa atual só aparece quando houver dados válidos associados; não inventar programação nem status de disponibilidade.
 - Erros, canais sem EPG e canais sem logo não podem fazer a entrada desaparecer.
 
+- Importação local e por URL HTTP/HTTPS, assim como fontes Xtream, deve ser feita fora da thread da interface, com timeout, limite de tamanho e cuidado para não expor credenciais.
+- Credenciais Xtream não devem ser persistidas em texto puro; até existir um gestor explícito de fontes protegidas por DPAPI, são utilizadas apenas durante a conexão da sessão e o campo de senha é limpo ao iniciar a requisição.
+
 ## Controles
 
 Atalhos pretendidos:
