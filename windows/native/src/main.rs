@@ -636,7 +636,7 @@ impl XenaTv {
             "Recentes" => self.recentes.iter().filter_map(|url|
                 self.catalogo.canais.iter().position(|c| &c.url == url)).collect(),
             "Filmes e Séries" => self.catalogo.filtrar(&self.pasta, ""),
-            "Ao Vivo" => self.catalogo.filtrar("Todos os canais", ""),
+            "Ao Vivo" => self.catalogo.filtrar(&self.pasta, ""),
             _ if !busca.is_empty() => (0..self.catalogo.canais.len()).collect(),
             _ => self.catalogo.filtrar(&self.pasta, ""),
         };
