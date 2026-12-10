@@ -118,13 +118,18 @@ namespace XenaTV.Windows
             {
                 List<Source> sources = state.Sources ?? new List<Source>();
                 List<CatalogItem> items = state.Items ?? new List<CatalogItem>();
+                List<string> favorites = state.FavoriteItemKeys ?? new List<string>();
+                List<string> recents = state.RecentItemKeys ?? new List<string>();
                 if (items.Count > MaxStoredItems) throw new InvalidDataException("O catálogo excede o limite local de 1.000.000 de itens.");
+                if (favorites.Count > MaxStoredItems) throw new InvalidDataException("A lista de favoritos excede o limite local seguro.");
                 using (FileStream stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
                 using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
                 {
                     writer.Write(ChunkedMagic);
-                    writer.Write(2);
+                    writer.Write(3);
                     WriteProtectedJson(writer, Json.Serialize(sources));
+                    WriteProtectedJson(writer, Json.Serialize(favorites));
+                    WriteProtectedJson(writer, Json.Serialize(recents));
                     writer.Write(items.Count);
                     int chunks = (items.Count + ChunkSize - 1) / ChunkSize;
                     writer.Write(chunks);
@@ -170,8 +175,14 @@ namespace XenaTV.Windows
             using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8, true))
             {
                 int version = reader.ReadInt32();
-                if (version != 2) throw new InvalidDataException("Versão do armazenamento local não suportada.");
+                if (version != 2 && version != 3) throw new InvalidDataException("Versão do armazenamento local não suportada.");
                 List<Source> sources = Json.Deserialize<List<Source>>(ReadProtectedJson(reader)) ?? new List<Source>();
+                List<string> favorites = version >= 3
+                    ? (Json.Deserialize<List<string>>(ReadProtectedJson(reader)) ?? new List<string>())
+                    : new List<string>();
+                List<string> recents = version >= 3
+                    ? (Json.Deserialize<List<string>>(ReadProtectedJson(reader)) ?? new List<string>())
+                    : new List<string>();
                 int totalItems = reader.ReadInt32();
                 int chunkCount = reader.ReadInt32();
                 if (totalItems < 0 || totalItems > MaxStoredItems ||
@@ -192,7 +203,10 @@ namespace XenaTV.Windows
                 }
                 if (reader.BaseStream.Position != reader.BaseStream.Length)
                     throw new InvalidDataException("O armazenamento local contém dados extras.");
-                return new AppState { Sources = sources, Items = items };
+                return new AppState {
+                    Sources = sources, Items = items,
+                    FavoriteItemKeys = favorites, RecentItemKeys = recents
+                };
             }
         }
 
@@ -338,7 +352,9 @@ namespace XenaTV.Windows
                 Sources = state.Sources.ToList(),
                 Items = state.Items.Where(item =>
                     !String.Equals(item.SourceId, sourceId, StringComparison.Ordinal) ||
-                    !String.Equals(item.ParentId, parentId, StringComparison.Ordinal)).Concat(episodes).ToList()
+                    !String.Equals(item.ParentId, parentId, StringComparison.Ordinal)).Concat(episodes).ToList(),
+                FavoriteItemKeys = (state.FavoriteItemKeys ?? new List<string>()).ToList(),
+                RecentItemKeys = (state.RecentItemKeys ?? new List<string>()).ToList()
             };
         }
     }
@@ -377,7 +393,11 @@ namespace XenaTV.Windows
                 ParentId = item.ParentId, Season = item.Season, Episode = item.Episode
             }).ToList();
             copy[selectedIndex].Type = newType;
-            return new AppState { Sources = state.Sources.ToList(), Items = copy };
+            return new AppState {
+                Sources = state.Sources.ToList(), Items = copy,
+                FavoriteItemKeys = (state.FavoriteItemKeys ?? new List<string>()).ToList(),
+                RecentItemKeys = (state.RecentItemKeys ?? new List<string>()).ToList()
+            };
         }
     }
 
@@ -2925,6 +2945,8 @@ namespace XenaTV.Windows
                 candidate.Sources.Add(incoming);
                 candidate.Items = _state.Items.Where(i => i.SourceId != incoming.Id).ToList();
                 candidate.Items.AddRange(imported);
+                candidate.FavoriteItemKeys = (_state.FavoriteItemKeys ?? new List<string>()).ToList();
+                candidate.RecentItemKeys = (_state.RecentItemKeys ?? new List<string>()).ToList();
                 importToken.ThrowIfCancellationRequested();
                 await Task.Run(() => AppStore.Save(candidate));
                 _state = candidate;
@@ -3593,7 +3615,11 @@ namespace XenaTV.Windows
                 Check(LibVlcPlayer.PauseCommandForState(4) == 0, "controle do player retoma quando está pausado", ref failures);
                 Check(LibVlcPlayer.PauseCommandForState(1) == -1 && LibVlcPlayer.PauseCommandForState(7) == -1,
                     "controle do player ignora estados de abertura e erro", ref failures);
-                AppState testState = new AppState(); testState.Sources.Add(new Source { Id = "fake", Name = "Fonte fictícia", Secret = "senha-falsa" }); testState.Items.AddRange(items);
+                AppState testState = new AppState();
+                testState.Sources.Add(new Source { Id = "fake", Name = "Fonte fictícia", Secret = "senha-falsa" });
+                testState.Items.AddRange(items);
+                testState.FavoriteItemKeys.Add("fake|favorite|fixture");
+                testState.RecentItemKeys.Add("fake|recent|fixture");
                 string temp = Path.Combine(Path.GetTempPath(), "xenatv-selftest-" + Guid.NewGuid().ToString("N") + ".dpapi");
                 SaveRoundTrip(temp, testState, ref failures);
                 AppStoreChunkTests(ref failures);
@@ -3617,6 +3643,9 @@ namespace XenaTV.Windows
                 byte[] restored = ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser);
                 AppState value = new JavaScriptSerializer().Deserialize<AppState>(Encoding.UTF8.GetString(restored));
                 Check(value.Sources.Count == 1 && value.Sources[0].Secret == "senha-falsa", "DPAPI CurrentUser round-trip sintético", ref failures);
+                Check(value.FavoriteItemKeys.Contains("fake|favorite|fixture") &&
+                    value.RecentItemKeys.Contains("fake|recent|fixture"),
+                    "DPAPI legado conserva preferências do guia inteligente", ref failures);
                 Check(!Encoding.UTF8.GetString(File.ReadAllBytes(path)).Contains("senha-falsa"), "segredo fictício não legível no arquivo DPAPI", ref failures);
             }
             finally { if (File.Exists(path)) File.Delete(path); }
@@ -3636,13 +3665,18 @@ namespace XenaTV.Windows
                     });
                 AppState original = new AppState {
                     Sources = new List<Source> { new Source { Id = "chunk-source", Name = "Fixture", Secret = "chunk-secret" } },
-                    Items = chunkItems
+                    Items = chunkItems,
+                    FavoriteItemKeys = new List<string> { "chunk-source|favorite|https://example.test/favorite" },
+                    RecentItemKeys = new List<string> { "chunk-source|recent|https://example.test/recent" }
                 };
                 AppStore.SaveToPath(path, original);
                 AppState restored = AppStore.LoadFromPath(path);
                 Check(restored.Sources.Count == 1 && restored.Sources[0].Secret == "chunk-secret" &&
                     restored.Items.Count == 5001 && restored.Items[0].Id == "chunk-0" && restored.Items[5000].Id == "chunk-5000",
                     "armazenamento DPAPI em blocos preserva dados entre dois blocos", ref failures);
+                Check(restored.FavoriteItemKeys.SequenceEqual(original.FavoriteItemKeys) &&
+                    restored.RecentItemKeys.SequenceEqual(original.RecentItemKeys),
+                    "armazenamento DPAPI preserva favoritos e canais recentes do guia", ref failures);
                 Check(!Encoding.UTF8.GetString(File.ReadAllBytes(path)).Contains("chunk-secret"),
                     "armazenamento em blocos não expõe segredos em texto", ref failures);
 
