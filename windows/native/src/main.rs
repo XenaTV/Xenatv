@@ -73,6 +73,7 @@ struct XenaTv {
     versao_favoritos: u64,
     versao_recentes: u64,
     pasta: String,
+    categoria_midia: String,
     busca: String,
     aba: String,
     tela_cheia: bool,
@@ -103,6 +104,7 @@ impl Default for XenaTv {
             versao_favoritos: 0,
             versao_recentes: 0,
             pasta: "Todos os canais".into(),
+            categoria_midia: "Filmes e Séries".into(),
             busca: String::new(),
             aba: "Início".into(),
             tela_cheia: true,
@@ -385,7 +387,10 @@ impl XenaTv {
         self.aba = item.to_string();
         match item {
             "Ao Vivo" => self.pasta = "Todos os canais".into(),
-            "Filmes e Séries" => self.pasta = "Filmes e Séries".into(),
+            "Filmes e Séries" => {
+                self.categoria_midia = "Filmes e Séries".into();
+                self.pasta = "Filmes e Séries".into();
+            },
             "Buscar" => self.lista_visivel = true,
             _ => {}
         }
@@ -510,11 +515,33 @@ impl XenaTv {
                 } else if self.aba == "Filmes e Séries" {
                     ui.horizontal_wrapped(|ui| {
                         for nome in ["Filmes e Séries", "Filmes", "Séries"] {
-                            if ui.selectable_label(self.pasta == nome, nome).clicked() {
+                            if ui.selectable_label(self.categoria_midia == nome, nome).clicked() {
+                                self.categoria_midia = nome.into();
                                 self.pasta = nome.into();
                             }
                         }
                     });
+                    let grupos_midia = self.catalogo.pastas_de_midia(&self.categoria_midia);
+                    if !grupos_midia.is_empty() {
+                        let grupo_selecionado = grupos_midia.iter().any(|(nome, _)| nome == &self.pasta);
+                        egui::ComboBox::from_id_salt("xenatv_media_folder_selector")
+                            .selected_text(if grupo_selecionado { self.pasta.clone() } else { "Todas as coleções".into() })
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.pasta,
+                                    self.categoria_midia.clone(),
+                                    "Todas as coleções",
+                                );
+                                for (nome, total) in &grupos_midia {
+                                    ui.selectable_value(
+                                        &mut self.pasta,
+                                        nome.clone(),
+                                        format!("{nome} ({total})"),
+                                    );
+                                }
+                            });
+                    }
                     ui.separator();
                 }
 
