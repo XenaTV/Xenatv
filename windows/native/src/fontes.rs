@@ -146,8 +146,8 @@ mod tests {
 
     #[test]
     fn valida_tags_m3u_sem_diferenciar_maiusculas_e_minusculas() {
-        assert!(parece_m3u("#extm3u\\n#extinf:-1,Canal\\nhttps://exemplo.invalid/canal"));
-        assert!(parece_m3u("#ExtInf:-1,Canal\\nhttps://exemplo.invalid/canal"));
+        assert!(parece_m3u("#extm3u\n#extinf:-1,Canal\nhttps://exemplo.invalid/canal"));
+        assert!(parece_m3u("#ExtInf:-1,Canal\nhttps://exemplo.invalid/canal"));
         assert!(!parece_m3u("<html>não é uma lista</html>"));
     }
 
