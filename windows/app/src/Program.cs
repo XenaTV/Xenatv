@@ -1630,6 +1630,7 @@ namespace XenaTV.Windows
         private readonly Queue<string> _artworkOrder = new Queue<string>();
         private const int MaxArtworkEntries = 48;
         private readonly HashSet<string> _artworkPending = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, DateTime> _artworkFailedUntil = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         private readonly object _artworkGate = new object();
         private readonly SemaphoreSlim _artworkSlots = new SemaphoreSlim(2, 2);
         private int _selectedIndex = -1;
@@ -1849,6 +1850,12 @@ namespace XenaTV.Windows
             lock (_artworkGate)
             {
                 if (_artwork.TryGetValue(url, out image)) return image;
+                DateTime retryAfter;
+                if (_artworkFailedUntil.TryGetValue(url, out retryAfter))
+                {
+                    if (DateTime.UtcNow < retryAfter) return null;
+                    _artworkFailedUntil.Remove(url);
+                }
                 if (_artworkPending.Add(url)) LoadArtworkAsync(url);
             }
             return null;
@@ -1936,6 +1943,7 @@ namespace XenaTV.Windows
                         _artworkPending.Remove(url);
                         if (loaded != null && !IsDisposed)
                         {
+                            _artworkFailedUntil.Remove(url);
                             Image replaced;
                             if (_artwork.TryGetValue(url, out replaced))
                             {
@@ -1959,6 +1967,12 @@ namespace XenaTV.Windows
                             }
                         }
                         else if (loaded != null) loaded.Dispose();
+                        else if (!IsDisposed)
+                        {
+                            if (_artworkFailedUntil.Count >= 128)
+                                _artworkFailedUntil.Remove(_artworkFailedUntil.Keys.First());
+                            _artworkFailedUntil[url] = DateTime.UtcNow.AddMinutes(5);
+                        }
                     }
                     if (slotAcquired) _artworkSlots.Release();
                     if (!IsDisposed && IsHandleCreated)
@@ -1982,6 +1996,7 @@ namespace XenaTV.Windows
                     _artwork.Clear();
                     _artworkOrder.Clear();
                     _artworkPending.Clear();
+                    _artworkFailedUntil.Clear();
                 }
             }
             base.Dispose(disposing);
