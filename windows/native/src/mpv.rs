@@ -78,6 +78,18 @@ impl MpvPlayer {
         Ok(())
     }
 
+    pub fn esta_ativo(&mut self) -> bool {
+        let encerrado = self.child.as_mut()
+            .and_then(|child| child.try_wait().ok())
+            .flatten()
+            .is_some();
+        if encerrado {
+            self.child = None;
+            self.pipe = None;
+        }
+        self.child.is_some()
+    }
+
     pub fn play(&mut self, url: &str) -> Result<(), String> {
         self.garantir_iniciado()?;
         let pipe = self.pipe.clone().ok_or_else(|| "Canal IPC do mpv indisponível.".to_string())?;
