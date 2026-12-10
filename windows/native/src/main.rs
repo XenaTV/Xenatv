@@ -1582,6 +1582,7 @@ impl eframe::App for XenaTv {
         }
 
         self.verificar_importacao(&ctx);
+        self.verificar_importacao_epg(&ctx);
 
         let video_ativo = self.player.esta_ativo();
         egui::CentralPanel::default()
