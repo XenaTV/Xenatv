@@ -144,8 +144,10 @@ impl Catalogo {
             let grupo = if c.grupo.trim().is_empty() { "Outros" } else { &c.grupo };
             let categoria = categoria_padrao(grupo);
             let texto_grupo = grupo.to_lowercase();
-            let pertence_a_filmes = texto_grupo.contains("filme") || texto_grupo.contains("cinema") || texto_grupo.contains("movie");
-            let pertence_a_series = texto_grupo.contains("série") || texto_grupo.contains("serie") || texto_grupo.contains("series");
+            let pertence_a_filmes = texto_grupo.contains("filme") || texto_grupo.contains("film")
+                || texto_grupo.contains("cinema") || texto_grupo.contains("movie");
+            let pertence_a_series = texto_grupo.contains("série") || texto_grupo.contains("serie")
+                || texto_grupo.contains("tv show") || texto_grupo.contains("episode") || texto_grupo.contains("season");
             let pasta_ok = pasta == "Todos os canais"
                 || grupo == pasta
                 || categoria == Some(pasta)
@@ -263,10 +265,14 @@ fn atributos_extinf(info: &str) -> std::collections::HashMap<String, String> {
 /// disponível como pasta independente, então nenhum agrupamento apaga a origem.
 fn categoria_padrao(grupo: &str) -> Option<&'static str> {
     let g = grupo.to_lowercase();
+    let tem_filmes = g.contains("filme") || g.contains("film") || g.contains("cinema") || g.contains("movie");
+    let tem_series = g.contains("série") || g.contains("serie") || g.contains("series")
+        || g.contains("tv show") || g.contains("episode") || g.contains("season");
+
     if g.contains("tv aberta") || g.contains("abertos") || g.contains("aberta") { Some("TV Aberta") }
-    else if (g.contains("filme") || g.contains("cinema")) && (g.contains("série") || g.contains("serie") || g.contains("series")) { Some("Filmes e Séries") }
-    else if g.contains("série") || g.contains("serie") || g.contains("series") { Some("Séries") }
-    else if g.contains("filme") || g.contains("cinema") || g.contains("movie") { Some("Filmes") }
+    else if tem_filmes && tem_series { Some("Filmes e Séries") }
+    else if tem_series { Some("Séries") }
+    else if tem_filmes { Some("Filmes") }
     else if g.contains("esporte") || g.contains("sport") || g.contains("futebol") { Some("Esportes") }
     else if g.contains("notícia") || g.contains("noticia") || g.contains("news") { Some("Notícias") }
     else if g.contains("infantil") || g.contains("kids") || g.contains("criança") { Some("Infantil") }
@@ -381,6 +387,21 @@ mod tests {
         assert_eq!(catalogo.canais.len(), 1);
         assert_eq!(catalogo.canais[0].grupo, "Notícias locais");
     }
+    #[test]
+    fn reconhece_variantes_de_filmes_e_series_em_ingles() {
+        let m3u = "#EXTM3U\n\
+#EXTINF:-1 group-title=\"Films | Action\",Film One\n\
+https://a.invalid/film\n\
+#EXTINF:-1 group-title=\"TV Shows | Drama\",Show One\n\
+https://a.invalid/show\n\
+#EXTINF:-1 group-title=\"Movies and TV Shows\",Mixed One\n\
+https://a.invalid/mixed\n";
+        let catalogo = Catalogo::from_m3u(m3u);
+        assert_eq!(catalogo.filtrar("Filmes", "").len(), 2);
+        assert_eq!(catalogo.filtrar("Séries", "").len(), 2);
+        assert_eq!(catalogo.filtrar("Filmes e Séries", "").len(), 3);
+    }
+
     #[test]
     fn grupo_com_filmes_e_series_entra_nas_duas_pastas() {
         let m3u = "#EXTM3U\n#EXTINF:-1 group-title=\"Filmes e Séries\",Coleção\nhttps://video.invalid/colecao\n";
