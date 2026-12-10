@@ -8,13 +8,19 @@ use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Stroke, Vec2}
 use std::{
     collections::HashSet,
     path::PathBuf,
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::{mpsc::{self, Receiver, TryRecvError}, Arc},
     thread,
     time::Duration,
 };
 
 struct XenaTv {
     catalogo: catalogo::Catalogo,
+    pastas_cache: Arc<Vec<(String, usize)>>,
+    indices_cache: Arc<Vec<usize>>,
+    chave_indices_cache: String,
+    versao_catalogo: u64,
+    versao_favoritos: u64,
+    versao_recentes: u64,
     pasta: String,
     busca: String,
     aba: String,
@@ -36,6 +42,12 @@ impl Default for XenaTv {
     fn default() -> Self {
         let mut app = Self {
             catalogo: catalogo::Catalogo::default(),
+            pastas_cache: Arc::new(Vec::new()),
+            indices_cache: Arc::new(Vec::new()),
+            chave_indices_cache: String::new(),
+            versao_catalogo: 0,
+            versao_favoritos: 0,
+            versao_recentes: 0,
             pasta: "Todos os canais".into(),
             busca: String::new(),
             aba: "Início".into(),
@@ -95,6 +107,8 @@ impl XenaTv {
 
     fn aplicar_lista(&mut self, texto: String, nome: String) {
         self.catalogo = catalogo::Catalogo::from_m3u(&texto);
+        self.pastas_cache = Arc::new(self.catalogo.pastas());
+        self.versao_catalogo = self.versao_catalogo.wrapping_add(1);
         self.arquivo_lista = Some(nome);
         self.aba = "Ao Vivo".into();
         self.pasta = "Todos os canais".into();
@@ -185,6 +199,7 @@ impl XenaTv {
             self.recentes.retain(|item| item != &url);
             self.recentes.insert(0, url.clone());
             self.recentes.truncate(40);
+            self.versao_recentes = self.versao_recentes.wrapping_add(1);
             self.selecionado = Some(indice);
             self.status = match self.player.play(&url) {
                 Ok(()) => format!("Solicitação enviada ao mpv: {nome}"),
@@ -198,23 +213,44 @@ impl XenaTv {
         if !self.favoritos.remove(url) {
             self.favoritos.insert(url.to_string());
         }
+        self.versao_favoritos = self.versao_favoritos.wrapping_add(1);
         self.salvar_estado();
     }
 
-    fn indices_visiveis(&self) -> Vec<usize> {
+    fn indices_visiveis(&mut self) -> Arc<Vec<usize>> {
         let busca = self.busca.trim().to_lowercase();
-        let base: Vec<usize> = match self.aba.as_str() {
-            "Favoritos" => self.catalogo.canais.iter().enumerate()
-                .filter_map(|(i, c)| self.favoritos.contains(&c.url).then_some(i)).collect(),
-            "Recentes" => self.recentes.iter().filter_map(|url|
-                self.catalogo.canais.iter().position(|c| &c.url == url)).collect(),
-            "Filmes e Séries" => self.catalogo.filtrar(&self.pasta, ""),
-            _ => self.catalogo.filtrar(&self.pasta, ""),
-        };
-        base.into_iter().filter(|&i| {
-            let c = &self.catalogo.canais[i];
-            busca.is_empty() || c.nome.to_lowercase().contains(&busca) || c.grupo.to_lowercase().contains(&busca)
-        }).collect()
+        let chave = format!(
+            "{}|{}|{}|{}|{}|{}",
+            self.aba,
+            self.pasta,
+            busca,
+            self.versao_catalogo,
+            self.versao_favoritos,
+            self.versao_recentes
+        );
+
+        if chave != self.chave_indices_cache {
+            let base: Vec<usize> = match self.aba.as_str() {
+                "Favoritos" => self.catalogo.canais.iter().enumerate()
+                    .filter_map(|(i, c)| self.favoritos.contains(&c.url).then_some(i)).collect(),
+                "Recentes" => self.recentes.iter().filter_map(|url|
+                    self.catalogo.canais.iter().position(|c| &c.url == url)).collect(),
+                _ if !busca.is_empty() => (0..self.catalogo.canais.len()).collect(),
+                _ => self.catalogo.filtrar(&self.pasta, ""),
+            };
+
+            let filtrados = base.into_iter().filter(|&i| {
+                let canal = &self.catalogo.canais[i];
+                busca.is_empty()
+                    || canal.nome.to_lowercase().contains(&busca)
+                    || canal.grupo.to_lowercase().contains(&busca)
+            }).collect();
+
+            self.indices_cache = Arc::new(filtrados);
+            self.chave_indices_cache = chave;
+        }
+
+        Arc::clone(&self.indices_cache)
     }
 
     fn cor_vidro() -> Color32 { Color32::from_rgba_unmultiplied(11, 12, 24, 218) }
@@ -305,15 +341,23 @@ impl XenaTv {
                     });
                     ui.separator();
                     ui.label(RichText::new("PASTAS ORIGINAIS E CATEGORIAS").strong().color(Self::acento()));
-                    let pastas = self.catalogo.pastas();
-                    egui::ScrollArea::horizontal().show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            for (nome, total) in &pastas {
-                                let label = format!("▰ {} ({})", nome, total);
-                                if ui.selectable_label(self.pasta == *nome, label).clicked() { self.pasta = nome.clone(); }
+                    let pastas = Arc::clone(&self.pastas_cache);
+                    let total_selecionado = pastas.iter()
+                        .find(|(nome, _)| nome == &self.pasta)
+                        .map(|(_, total)| *total)
+                        .unwrap_or(0);
+                    egui::ComboBox::from_id_salt("xenatv_folder_selector")
+                        .selected_text(format!("▰ {} ({})", self.pasta, total_selecionado))
+                        .width(ui.available_width())
+                        .show_ui(ui, |ui| {
+                            for (nome, total) in pastas.iter() {
+                                ui.selectable_value(
+                                    &mut self.pasta,
+                                    nome.clone(),
+                                    format!("{} ({})", nome, total),
+                                );
                             }
                         });
-                    });
                     ui.separator();
                 } else if self.aba == "Filmes e Séries" {
                     ui.horizontal_wrapped(|ui| {
