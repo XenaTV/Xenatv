@@ -446,7 +446,15 @@ namespace XenaTV.Windows
                     request.ReadWriteTimeout = 15000;
                     request.AllowAutoRedirect = true;
                     request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
-                    request.UserAgent = "XenaTV-Windows/0.1";
+                    request.UserAgent = String.IsNullOrWhiteSpace(source.UserAgent)
+                        ? "XenaTV-Windows/0.1" : source.UserAgent;
+                    if (!String.IsNullOrWhiteSpace(source.Referer))
+                    {
+                        Uri refererUri;
+                        if (Uri.TryCreate(source.Referer, UriKind.Absolute, out refererUri) &&
+                            (refererUri.Scheme == Uri.UriSchemeHttp || refererUri.Scheme == Uri.UriSchemeHttps))
+                            request.Referer = refererUri.AbsoluteUri;
+                    }
                     using (CancellationTokenRegistration registration = cancellationToken.Register(delegate { try { request.Abort(); } catch { } }))
                     using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
                     {
@@ -3625,7 +3633,10 @@ namespace XenaTV.Windows
             if (previous != null) previous.Cancel();
             List<Source> sources = (_state.Sources ?? new List<Source>())
                 .Where(source => source != null && !String.IsNullOrWhiteSpace(source.EpgAddress))
-                .Select(source => new Source { Id = source.Id, Name = source.Name, EpgAddress = source.EpgAddress })
+                .Select(source => new Source {
+                    Id = source.Id, Name = source.Name, EpgAddress = source.EpgAddress,
+                    UserAgent = source.UserAgent, Referer = source.Referer
+                })
                 .ToList();
             if (sources.Count == 0)
             {
