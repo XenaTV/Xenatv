@@ -2527,6 +2527,7 @@ namespace XenaTV.Windows
         private Panel _fullScreenVideo;
         private TrackBar _fullScreenSeekBar;
         private TrackBar _fullScreenVolumeBar;
+        private Button _fullScreenPauseButton;
         private Label _fullScreenTimeLabel;
         private bool _fullScreenSeekDragging;
         private readonly Timer _fullScreenUiTimer = new Timer();
@@ -2881,6 +2882,7 @@ namespace XenaTV.Windows
                     _fullScreenButton.Text = "TELA CHEIA";
                 _fullScreenSeekBar = null;
                 _fullScreenVolumeBar = null;
+                _fullScreenPauseButton = null;
                 _fullScreenTimeLabel = null;
                 _fullScreenSeekDragging = false;
             };
@@ -2924,9 +2926,9 @@ namespace XenaTV.Windows
                 Padding = new Padding(0), Margin = Padding.Empty
             };
 
-            Button pause = StyledButton("⏸  PAUSAR", false);
-            pause.Width = 102; pause.Height = 42; pause.Margin = new Padding(2, 4, 5, 2);
-            pause.Click += delegate { LibVlcPlayer.Pause(); };
+            _fullScreenPauseButton = StyledButton("⏸  PAUSAR", false);
+            _fullScreenPauseButton.Width = 102; _fullScreenPauseButton.Height = 42; _fullScreenPauseButton.Margin = new Padding(2, 4, 5, 2);
+            _fullScreenPauseButton.Click += delegate { LibVlcPlayer.Pause(); };
             Button back = StyledButton("−10 s", false);
             back.Width = 64; back.Height = 42; back.Margin = new Padding(2, 4, 3, 2);
             back.Click += delegate { SeekBySeconds(-10); };
@@ -2977,7 +2979,7 @@ namespace XenaTV.Windows
             exit.Width = 80; exit.Height = 42; exit.Margin = new Padding(3, 4, 2, 2);
             exit.Click += delegate { CloseFullScreen(true); };
 
-            row.Controls.Add(pause);
+            row.Controls.Add(_fullScreenPauseButton);
             row.Controls.Add(back);
             row.Controls.Add(forward);
             row.Controls.Add(_fullScreenSeekBar);
@@ -3006,6 +3008,9 @@ namespace XenaTV.Windows
             }
             else if (_fullScreenTimeLabel != null) _fullScreenTimeLabel.Text = "0:00 / --:--";
 
+            int playerState = LibVlcPlayer.State();
+            if (_fullScreenPauseButton != null && !_fullScreenPauseButton.IsDisposed)
+                _fullScreenPauseButton.Text = playerState == 4 ? "▶  RETOMAR" : "⏸  PAUSAR";
             int volume = LibVlcPlayer.Volume();
             if (_fullScreenVolumeBar != null && !_fullScreenVolumeBar.IsDisposed &&
                 !_fullScreenVolumeBar.Focused && volume >= 0 && volume <= 100)
