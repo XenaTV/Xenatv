@@ -26,6 +26,8 @@ pub struct Canal {
     pub grupo: String,
     pub logo: Option<String>,
     pub url: String,
+    #[serde(default)]
+    pub tvg_id: Option<String>,
     pub texto_busca: String,
     #[serde(default)]
     pub tipo: TipoConteudo,
@@ -101,6 +103,9 @@ impl Catalogo {
                 let logo = atributos.get("tvg-logo")
                     .filter(|s| !s.trim().is_empty())
                     .cloned();
+                let tvg_id = atributos.get("tvg-id")
+                    .filter(|s| !s.trim().is_empty())
+                    .cloned();
 
                 let texto_busca = format!("{} {}", normalizar_busca(&nome), normalizar_busca(&grupo));
                 let tipo = classificar_conteudo(&nome, &grupo, line, &atributos);
@@ -109,6 +114,7 @@ impl Catalogo {
                     grupo,
                     logo,
                     url: line.to_string(),
+                    tvg_id,
                     texto_busca,
                     tipo,
                 });
@@ -124,6 +130,7 @@ impl Catalogo {
                     grupo,
                     logo: None,
                     url: line.to_string(),
+                    tvg_id: None,
                     texto_busca,
                     tipo,
                 });
