@@ -1,15 +1,10 @@
 name: XenaTV Windows Native CI
 
 concurrency:
-  group: windows-native-${{ github.event.pull_request.head.ref || github.ref }}
+  group: windows-native-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 on:
-  push:
-    branches: [windows-saimo-foundation]
-    paths:
-      - "windows/native/**"
-      - ".github/workflows/windows-native.yml"
   pull_request:
     branches: [main, windows-complete-polish]
     paths:
