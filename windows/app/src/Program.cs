@@ -2490,7 +2490,8 @@ namespace XenaTV.Windows
         private ImageList _guideImages;
         private readonly HashSet<string> _guideLogoPending = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _guideLogoLoaded = new HashSet<string>(StringComparer.Ordinal);
-        private readonly Queue<string> _guideLogoOrder = new Queue<string>();
+        private readonly LinkedList<string> _guideLogoOrder = new LinkedList<string>();
+        private readonly Dictionary<string, LinkedListNode<string>> _guideLogoOrderNodes = new Dictionary<string, LinkedListNode<string>>(StringComparer.Ordinal);
         private const int MaxGuideLogoEntries = 256;
         private readonly SemaphoreSlim _guideLogoSlots = new SemaphoreSlim(2, 2);
         private readonly Timer _epgUiTimer = new Timer();
@@ -2791,6 +2792,7 @@ namespace XenaTV.Windows
                 _guideLogoPending.Clear();
                 _guideLogoLoaded.Clear();
                 _guideLogoOrder.Clear();
+                _guideLogoOrderNodes.Clear();
                 if (_homeBannerImage != null) _homeBannerImage.Dispose();
                 LibVlcPlayer.Dispose();
             };
@@ -3767,9 +3769,11 @@ namespace XenaTV.Windows
                                 _guideLogoPending.Remove(url);
                                 if (thumbnail != null && _guideImages != null && !_closing)
                                 {
-                                    while (_guideLogoLoaded.Count >= MaxGuideLogoEntries && _guideLogoOrder.Count > 0)
+                                    while (_guideLogoLoaded.Count >= MaxGuideLogoEntries && _guideLogoOrder.First != null)
                                     {
-                                        string oldestUrl = _guideLogoOrder.Dequeue();
+                                        string oldestUrl = _guideLogoOrder.First.Value;
+                                        _guideLogoOrder.RemoveFirst();
+                                        _guideLogoOrderNodes.Remove(oldestUrl);
                                         if (_guideLogoLoaded.Remove(oldestUrl))
                                         {
                                             string oldestKey = GuideImageKeyForUrl(oldestUrl);
@@ -3781,7 +3785,8 @@ namespace XenaTV.Windows
                                         _guideImages.Images.RemoveByKey(imageKey);
                                     _guideImages.Images.Add(imageKey, thumbnail);
                                     _guideLogoLoaded.Add(url);
-                                    _guideLogoOrder.Enqueue(url);
+                                    LinkedListNode<string> logoNode = _guideLogoOrder.AddLast(url);
+                                    _guideLogoOrderNodes[url] = logoNode;
                                     if (_guideChannels != null) _guideChannels.Invalidate();
                                 }
                                 else if (thumbnail != null) thumbnail.Dispose();
