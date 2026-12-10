@@ -10,17 +10,35 @@ pub struct MpvPlayer {
     child: Option<Child>,
     comandos: Option<Sender<serde_json::Value>>,
     ultimo_erro: Arc<Mutex<Option<String>>>,
+    executavel_manual: Option<PathBuf>,
 }
 
 impl Default for MpvPlayer {
     fn default() -> Self {
-        Self { child: None, comandos: None, ultimo_erro: Arc::new(Mutex::new(None)) }
+        Self {
+            child: None,
+            comandos: None,
+            ultimo_erro: Arc::new(Mutex::new(None)),
+            executavel_manual: None,
+        }
     }
 }
 
 impl MpvPlayer {
-    pub fn caminho_executavel_detectado() -> Option<PathBuf> {
-        Self::localizar_executavel()
+    pub fn caminho_executavel_detectado(&self) -> Option<PathBuf> {
+        self.executavel_manual.clone().or_else(Self::localizar_executavel)
+    }
+
+    /// Permite selecionar um mpv.exe explícito. O caminho fica válido nesta sessão.
+    pub fn configurar_executavel(&mut self, caminho: PathBuf) -> Result<(), String> {
+        let extensao_exe = caminho.extension()
+            .and_then(|extensao| extensao.to_str())
+            .is_some_and(|extensao| extensao.eq_ignore_ascii_case("exe"));
+        if !caminho.is_file() || !extensao_exe {
+            return Err("Selecione um arquivo .exe existente para o mpv.".into());
+        }
+        self.executavel_manual = Some(caminho);
+        Ok(())
     }
 
     fn localizar_executavel() -> Option<PathBuf> {
@@ -56,7 +74,7 @@ impl MpvPlayer {
             }
         }
 
-        let executavel = Self::localizar_executavel().ok_or_else(|| {
+        let executavel = self.caminho_executavel_detectado().ok_or_else(|| {
             "mpv.exe não encontrado. Instale o mpv ou defina XENATV_MPV_PATH com o caminho do executável.".to_string()
         })?;
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
