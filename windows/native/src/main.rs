@@ -641,14 +641,18 @@ impl eframe::App for XenaTv {
             self.tela_cheia = !self.tela_cheia;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.tela_cheia));
         }
-        if tecla_lista || tecla_guia { self.lista_visivel = !self.lista_visivel; }
-        if enter {
-            if let Some(indice) = self.selecionado { self.registrar_recente(indice); }
-        }
-        if tecla_favorito {
-            if let Some(indice) = self.selecionado {
-                if let Some(url) = self.catalogo.canais.get(indice).map(|c| c.url.clone()) {
-                    self.alternar_favorito(&url);
+
+        // L/G/S/Enter são atalhos globais apenas quando nenhum campo recebe texto.
+        if !ctx.wants_keyboard_input() {
+            if tecla_lista || tecla_guia { self.lista_visivel = !self.lista_visivel; }
+            if enter {
+                if let Some(indice) = self.selecionado { self.registrar_recente(indice); }
+            }
+            if tecla_favorito {
+                if let Some(indice) = self.selecionado {
+                    if let Some(url) = self.catalogo.canais.get(indice).map(|c| c.url.clone()) {
+                        self.alternar_favorito(&url);
+                    }
                 }
             }
         }
