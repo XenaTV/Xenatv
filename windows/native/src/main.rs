@@ -680,26 +680,115 @@ impl XenaTv {
             });
     }
 
+    fn tela_inicio(&mut self, ui: &mut egui::Ui) {
+        let pastas_ativas = self.pastas_cache.iter().filter(|(_, total)| *total > 0).count();
+        egui::Frame::new()
+            .fill(Color32::from_rgba_unmultiplied(16, 17, 35, 238))
+            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(166, 113, 255, 110)))
+            .corner_radius(26)
+            .inner_margin(28)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("✦ XenaTV").size(18.0).strong().color(Self::acento()));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new("WINDOWS · EXPERIMENTAL").size(10.0).color(Color32::from_rgb(175, 164, 205)));
+                    });
+                });
+                ui.add_space(18.0);
+                ui.label(RichText::new("Sua televisão.").size(36.0).strong().color(Color32::WHITE));
+                ui.label(RichText::new("Do seu jeito.").size(36.0).strong().color(Self::acento()));
+                ui.add_space(8.0);
+                ui.label(RichText::new("Acesse seus canais, filmes e séries em uma experiência de tela cheia.").size(14.0).color(Color32::from_rgb(195, 190, 214)));
+                ui.add_space(22.0);
+
+                ui.horizontal_wrapped(|ui| {
+                    for (rotulo, valor) in [
+                        ("CANAIS", self.catalogo.canais.len()),
+                        ("PASTAS ATIVAS", pastas_ativas),
+                        ("FAVORITOS", self.favoritos.len()),
+                        ("RECENTES", self.recentes.len()),
+                    ] {
+                        egui::Frame::new()
+                            .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 9))
+                            .corner_radius(12)
+                            .inner_margin(12)
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(rotulo).size(9.0).strong().color(Color32::from_rgb(170, 163, 194)));
+                                ui.label(RichText::new(valor.to_string()).size(24.0).strong().color(Color32::WHITE));
+                            });
+                    }
+                });
+
+                ui.add_space(24.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button(RichText::new("▶  Assistir Ao Vivo").strong()).clicked() {
+                        self.selecionar_aba("Ao Vivo");
+                    }
+                    if ui.button(RichText::new("▣  Filmes e Séries").strong()).clicked() {
+                        self.selecionar_aba("Filmes e Séries");
+                    }
+                    if ui.button("＋ Importar listas").clicked() {
+                        self.escolher_lista();
+                    }
+                });
+
+                ui.add_space(18.0);
+                if self.catalogo.canais.is_empty() {
+                    ui.label(RichText::new("Comece importando uma lista M3U/M3U8 local ou conectando uma fonte remota/Xtream na área Ao Vivo.").color(Color32::from_rgb(190, 184, 210)));
+                } else if let Some(nome) = &self.arquivo_lista {
+                    ui.label(RichText::new(format!("Última fonte adicionada: {nome}")).size(11.0).color(Color32::from_rgb(170, 164, 190)));
+                }
+                ui.label(RichText::new(&self.status).size(11.0).color(Color32::from_rgb(170, 164, 190)));
+            });
+    }
+
     fn tela_informativa(&mut self, ui: &mut egui::Ui) {
-        let (titulo, descricao) = match self.aba.as_str() {
-            "Eventos" => ("Eventos", "A área de eventos será ligada às fontes de programação disponíveis."),
-            "Jogos" => ("Jogos", "A área de jogos será conectada aos dados esportivos e à programação."),
-            "Configurações" => ("Configurações", "Configurações do player, aparência, fontes e dispositivos."),
-            _ => ("XenaTV", "Sua televisão, do seu jeito."),
-        };
-        egui::Frame::new().fill(Self::cor_vidro()).corner_radius(22).inner_margin(28).show(ui, |ui| {
-            ui.heading(RichText::new(titulo).size(30.0).color(Color32::WHITE));
-            ui.add_space(8.0);
-            ui.label(RichText::new(descricao).color(Color32::from_rgb(190,184,210)));
-            ui.add_space(18.0);
-            if self.catalogo.canais.is_empty() && ui.button("＋ Importar lista M3U/M3U8").clicked() {
-                self.escolher_lista();
-            }
-            if let Some(nome) = &self.arquivo_lista {
-                ui.label(format!("Lista carregada: {nome}"));
-                ui.label(format!("{} canais disponíveis", self.catalogo.canais.len()));
-            }
-        });
+        egui::Frame::new()
+            .fill(Self::cor_vidro())
+            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(166, 113, 255, 70)))
+            .corner_radius(22)
+            .inner_margin(26)
+            .show(ui, |ui| {
+                match self.aba.as_str() {
+                    "Eventos" => {
+                        ui.heading(RichText::new("Eventos").size(30.0).color(Color32::WHITE));
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("Esta área será preenchida quando houver uma fonte real de eventos ligada à programação. Nenhum evento fictício será exibido.").color(Color32::from_rgb(190,184,210)));
+                    }
+                    "Jogos" => {
+                        ui.heading(RichText::new("Jogos").size(30.0).color(Color32::WHITE));
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("Placar e agenda esportiva serão conectados a dados ao vivo. Por enquanto, não exibimos horários ou resultados inventados.").color(Color32::from_rgb(190,184,210)));
+                    }
+                    "Configurações" => {
+                        ui.heading(RichText::new("Configurações").size(30.0).color(Color32::WHITE));
+                        ui.add_space(14.0);
+                        ui.label(RichText::new("PLAYER DE VÍDEO").strong().color(Self::acento()));
+                        match mpv::MpvPlayer::caminho_executavel_detectado() {
+                            Some(caminho) => {
+                                ui.label(RichText::new("mpv encontrado").strong().color(Color32::from_rgb(130, 220, 160)));
+                                ui.label(caminho.display().to_string());
+                            }
+                            None => {
+                                ui.label(RichText::new("mpv.exe não encontrado").strong().color(Color32::from_rgb(245, 180, 115)));
+                                ui.label("Instale uma compilação do mpv para Windows ou configure XENATV_MPV_PATH.");
+                            }
+                        }
+                        ui.add_space(12.0);
+                        ui.label(format!("Volume padrão atual: {}%", self.volume.round() as u8));
+                        ui.label(format!("Itens no catálogo: {}", self.catalogo.canais.len()));
+                        ui.label("Favoritos e histórico são protegidos com DPAPI do Windows.");
+                        ui.add_space(14.0);
+                        if ui.button("＋ Importar lista M3U/M3U8").clicked() {
+                            self.escolher_lista();
+                        }
+                    }
+                    _ => {
+                        ui.heading(RichText::new("XenaTV").size(30.0).color(Color32::WHITE));
+                        ui.label("Sua televisão, do seu jeito.");
+                    }
+                }
+            });
     }
 }
 
@@ -774,10 +863,20 @@ impl eframe::App for XenaTv {
                             .layout(Layout::top_down(Align::Min)),
                         |ui| self.painel_canais(ui),
                     );
+                } else if self.aba == "Início" {
+                    let painel_rect = egui::Rect::from_min_size(
+                        area.min + Vec2::new(28.0, 100.0),
+                        Vec2::new((area.width() - 56.0).min(820.0), 500.0),
+                    );
+                    ui.scope_builder(
+                        egui::UiBuilder::new().id_salt("xenatv_home_panel").max_rect(painel_rect)
+                            .layout(Layout::top_down(Align::Min)),
+                        |ui| self.tela_inicio(ui),
+                    );
                 } else if !["Ao Vivo", "Buscar", "Favoritos", "Recentes", "Filmes e Séries"].contains(&self.aba.as_str()) {
                     let painel_rect = egui::Rect::from_min_size(
                         area.min + Vec2::new(28.0, 100.0),
-                        Vec2::new(520.0, 250.0),
+                        Vec2::new(560.0, 360.0),
                     );
                     ui.scope_builder(
                         egui::UiBuilder::new().id_salt("xenatv_info_panel").max_rect(painel_rect)
