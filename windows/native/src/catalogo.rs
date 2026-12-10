@@ -105,6 +105,9 @@ impl Catalogo {
                 }
                 if padrao == "Filmes" || padrao == "Séries" {
                     *contagens.entry("Filmes e Séries".into()).or_default() += 1;
+                } else if padrao == "Filmes e Séries" {
+                    *contagens.entry("Filmes".into()).or_default() += 1;
+                    *contagens.entry("Séries".into()).or_default() += 1;
                 }
             }
         }
