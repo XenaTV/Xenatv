@@ -36,7 +36,8 @@ O comando usa somente o compilador C# do .NET Framework presente no Windows. Ant
 - Player com barra de posição, tempo decorrido/total, busca por arraste, avanço/retrocesso de 10 segundos com as setas quando o foco não está em um campo de texto, e controle de volume nativo do LibVLC.
 - A tela cheia mantém a mesma superfície de vídeo e oferece uma barra sobreposta com pausa/retomada, −10 s, +10 s, busca temporal, tempo e volume.
 - A retomada de filmes e episódios preserva o ponto salvo enquanto o LibVLC ainda não confirma que a busca temporal foi aplicada; se uma fonte não aceitar seek, o checkpoint anterior não é imediatamente sobrescrito.
-- Cartões de catálogo usam transição suave de hover; capas têm cache limitado e falhas de imagem entram em intervalo de espera antes de nova tentativa.
+- A Home destaca primeiro o título em reprodução, depois o filme/episódio assistido mais recentemente; a lista de novos episódios prioriza temporada e episódio mais recentes. A troca do destaque tem uma transição breve.
+- Navegação entre seções e cartões de catálogo usam transições suaves; capas têm cache limitado e falhas de imagem entram em intervalo de espera antes de nova tentativa.
 - Guia Inteligente com categorias, favoritos e recentes persistidos, busca e logos carregados em segundo plano.
 - EPG XMLTV opcional: informe a URL XMLTV nos formulários M3U por endereço ou Xtream, ou deixe que o aplicativo detecte `url-tvg`, `x-tvg-url`, `tvg-url` ou `epg-url` no cabeçalho M3U. O Guia mostra programa atual e próximo quando o identificador do canal corresponde ao atributo `channel` do XMLTV: `tvg-id` para M3U e `epg_channel_id` para Xtream.
 - Cache de logos do Guia Inteligente limitado a 256 capas; cartões sem logo compartilham placeholders por inicial.
