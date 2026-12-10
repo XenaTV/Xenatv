@@ -3,6 +3,7 @@
 mod catalogo;
 mod fontes;
 mod mpv;
+mod logos;
 
 use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Stroke, Vec2};
 use serde::{Deserialize, Serialize};
@@ -370,6 +371,7 @@ struct XenaTv {
     importacao_em_andamento: Option<Receiver<Result<ResultadoImportacao, String>>>,
     restauracao_catalogo_em_andamento: Option<Receiver<Result<ResultadoRestauracao, String>>>,
     player: mpv::MpvPlayer,
+    logo_cache: logos::LogoCache,
     volume: f32,
     pausado: bool,
     mutado: bool,
@@ -404,6 +406,7 @@ impl Default for XenaTv {
             importacao_em_andamento: None,
             restauracao_catalogo_em_andamento: None,
             player: mpv::MpvPlayer::default(),
+            logo_cache: logos::LogoCache::default(),
             volume: 85.0,
             pausado: false,
             mutado: false,
@@ -1085,6 +1088,7 @@ impl XenaTv {
                             let nome = canal.nome.clone();
                             let grupo = canal.grupo.clone();
                             let url = canal.url.clone();
+                            let logo = canal.logo.clone();
                             let favorito = self.favoritos.contains(&url);
                             let selecionado = self.selecionado == Some(indice);
 
@@ -1096,7 +1100,25 @@ impl XenaTv {
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         ui.label(RichText::new(format!("{:>3}", indice+1)).color(Self::acento()).monospace());
-                                        if ui.selectable_label(selecionado, RichText::new(format!("▣  {nome}")).strong().color(Color32::WHITE)).clicked() {
+                                        if let Some(endereco_logo) = logo.as_deref() {
+                                            if let Some(textura) = self.logo_cache.textura(endereco_logo) {
+                                                ui.add(egui::Image::new(textura).fit_to_exact_size(Vec2::new(42.0, 42.0)));
+                                            } else {
+                                                self.logo_cache.solicitar(endereco_logo);
+                                                ui.allocate_ui(Vec2::new(42.0, 42.0), |ui| {
+                                                    ui.centered_and_justified(|ui| {
+                                                        ui.label(RichText::new("✦").color(Self::acento()).size(18.0));
+                                                    });
+                                                });
+                                            }
+                                        } else {
+                                            ui.allocate_ui(Vec2::new(42.0, 42.0), |ui| {
+                                                ui.centered_and_justified(|ui| {
+                                                    ui.label(RichText::new("✦").color(Self::acento()).size(18.0));
+                                                });
+                                            });
+                                        }
+                                        if ui.selectable_label(selecionado, RichText::new(format!("{nome}")).strong().color(Color32::WHITE)).clicked() {
                                             self.registrar_recente(indice);
                                         }
                                         ui.label(RichText::new(grupo).size(11.0).color(Color32::from_rgb(174,169,190)));
@@ -1308,6 +1330,7 @@ impl eframe::App for XenaTv {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         ctx.set_visuals(egui::Visuals::dark());
+        self.logo_cache.coletar(&ctx);
 
         let (f11, tecla_lista, tecla_favorito, tecla_guia, enter,
             cima, baixo, pagina_cima, pagina_baixo, inicio_lista, fim_lista,
