@@ -91,6 +91,7 @@ fn normalizar_nome(nome: &str) -> String {
             'ó'|'ò'|'ô'|'õ'|'ö' => 'o',
             'ú'|'ù'|'û'|'ü' => 'u',
             'ç' => 'c',
+            '&' => 'e',
             other => other,
         })
         .collect()
