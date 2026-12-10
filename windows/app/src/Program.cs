@@ -1904,6 +1904,7 @@ namespace XenaTV.Windows
         private readonly HashSet<string> _artworkPending = new HashSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<string, DateTime> _artworkFailedUntil = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         private readonly object _artworkGate = new object();
+        private volatile bool _artworkDisposed;
         private readonly SemaphoreSlim _artworkSlots = new SemaphoreSlim(2, 2);
         private int _selectedIndex = -1;
         private int _hoverIndex = -1;
@@ -2128,6 +2129,7 @@ namespace XenaTV.Windows
             Image image;
             lock (_artworkGate)
             {
+                if (_artworkDisposed) return null;
                 if (_artwork.TryGetValue(url, out image)) return image;
                 DateTime retryAfter;
                 if (_artworkFailedUntil.TryGetValue(url, out retryAfter))
@@ -2220,7 +2222,7 @@ namespace XenaTV.Windows
                     lock (_artworkGate)
                     {
                         _artworkPending.Remove(url);
-                        if (loaded != null && !IsDisposed)
+                        if (loaded != null && !_artworkDisposed && !IsDisposed)
                         {
                             _artworkFailedUntil.Remove(url);
                             Image replaced;
@@ -2271,6 +2273,7 @@ namespace XenaTV.Windows
                 _hoverTimer.Dispose();
                 lock (_artworkGate)
                 {
+                    _artworkDisposed = true;
                     foreach (Image image in _artwork.Values) image.Dispose();
                     _artwork.Clear();
                     _artworkOrder.Clear();
