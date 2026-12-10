@@ -1,5 +1,9 @@
 name: XenaTV Windows Native CI
 
+concurrency:
+  group: windows-native-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [windows-saimo-foundation]
