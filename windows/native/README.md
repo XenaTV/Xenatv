@@ -11,7 +11,7 @@ This is an isolated native Windows prototype based on the SaimoWin architecture 
 - Real folder counts, search across channel names/source groups and virtualized channel rows.
 - Channel selection starts or reuses mpv and sends loadfile through mpv JSON IPC over a Windows named pipe.
 - Pause/resume, stop and volume commands are connected to mpv.
-- Favorites and up to 40 recently selected channel URLs persist under %LOCALAPPDATA%\XenaTV\WindowsNative.
+- Favorites and up to 40 recently selected channel URLs persist under `%LOCALAPPDATA%/XenaTV/WindowsNative`, encrypted with Windows DPAPI for the current user. Legacy plaintext state is migrated when possible.
 - Keyboard shortcuts: F11 fullscreen, L/G show or hide the guide, S favorite selected channel.
 
 ## mpv requirement
