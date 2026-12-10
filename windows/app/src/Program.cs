@@ -1084,6 +1084,13 @@ namespace XenaTV.Windows
         public string SelectedCategory { get; set; }
     }
 
+    internal sealed class SmartGuideRefreshResult
+    {
+        public List<KeyValuePair<string, int>> Categories { get; set; }
+        public List<CatalogItem> Items { get; set; }
+        public string SelectedCategory { get; set; }
+    }
+
     internal static class CatalogView
     {
         // Older imports and third-party playlists may persist localized or differently-cased type names.
@@ -2006,6 +2013,7 @@ namespace XenaTV.Windows
         private CatalogItem _guideSelectedItem;
         private List<CatalogItem> _guideFilteredItems = new List<CatalogItem>();
         private int _guideShown = 160;
+        private int _guideRefreshVersion;
         private bool _guideUpdatingList;
         private Button _playPauseButton;
         private Button _fullScreenButton;
@@ -2366,7 +2374,7 @@ namespace XenaTV.Windows
                 ChannelGuideRules.RememberRecent(_state, item);
                 PersistGuideState();
                 UpdateGuidePreview();
-                RefreshGuideCategories();
+                RefreshSmartGuide();
                 await PlayOrOpenSeriesAsync(item);
             };
             _guideChannels.DoubleClick += delegate {
@@ -2443,58 +2451,82 @@ namespace XenaTV.Windows
 
         private void RefreshSmartGuide()
         {
-            if (_section != "Live" || _guideChannels == null || _state == null) return;
-            List<CatalogItem> liveItems = CatalogView.Filter(_state.Items, "Live", "", "", CancellationToken.None);
-            List<KeyValuePair<string, int>> categoryCounts = ChannelGuideRules.CategoryCounts(liveItems, _state);
-            bool categoryExists = categoryCounts.Any(pair => String.Equals(pair.Key, _guideActiveCategory, StringComparison.OrdinalIgnoreCase));
-            if (!categoryExists) _guideActiveCategory = "Todos";
-            RefreshGuideCategories(categoryCounts);
+            if (_section != "Live" || _guideChannels == null || _state == null || _closing) return;
 
-            _guideFilteredItems = ChannelGuideRules.Filter(liveItems, _state, _guideActiveCategory, _search.Text);
-            _guideUpdatingList = true;
-            _guideChannels.BeginUpdate();
-            _guideChannels.Items.Clear();
-            int show = Math.Min(_guideShown, _guideFilteredItems.Count);
-            for (int i = 0; i < show; i++)
-            {
-                CatalogItem item = _guideFilteredItems[i];
-                string imageKey = GuideImageKey(item);
-                if (!_guideImages.Images.ContainsKey(imageKey))
-                    _guideImages.Images.Add(imageKey, CreateGuidePlaceholder(item.Name));
-                ListViewItem row = new ListViewItem(item.Name ?? "Canal sem nome") {
-                    Tag = item, ImageKey = imageKey, ToolTipText = String.IsNullOrWhiteSpace(item.Category) ? "Sem categoria" : item.Category
+            List<CatalogItem> itemSnapshot = _state.Items.ToList();
+            AppState guideState = new AppState {
+                FavoriteItemKeys = (_state.FavoriteItemKeys ?? new List<string>()).ToList(),
+                RecentItemKeys = (_state.RecentItemKeys ?? new List<string>()).ToList()
+            };
+            string selectedCategory = _guideActiveCategory;
+            string query = _search.Text;
+            int requestVersion = ++_guideRefreshVersion;
+
+            Task.Run(() => {
+                List<CatalogItem> liveItems = CatalogView.Filter(
+                    itemSnapshot, "Live", "", "", CancellationToken.None);
+                List<KeyValuePair<string, int>> counts = ChannelGuideRules.CategoryCounts(liveItems, guideState);
+                bool categoryExists = counts.Any(pair =>
+                    String.Equals(pair.Key, selectedCategory, StringComparison.OrdinalIgnoreCase));
+                string resolvedCategory = categoryExists ? selectedCategory : "Todos";
+                List<CatalogItem> filtered = ChannelGuideRules.Filter(liveItems, guideState, resolvedCategory, query);
+                return new SmartGuideRefreshResult {
+                    Categories = counts, Items = filtered, SelectedCategory = resolvedCategory
                 };
-                row.SubItems.Add(String.IsNullOrWhiteSpace(item.Category) ? "Outros" : item.Category);
-                _guideChannels.Items.Add(row);
-                if (!String.IsNullOrWhiteSpace(item.Logo)) LoadGuideLogoAsync(item, imageKey);
-            }
-            if (show > 0 && _guideSelectedItem != null)
-            {
-                string selectedKey = ChannelGuideRules.Key(_guideSelectedItem);
-                foreach (ListViewItem row in _guideChannels.Items)
+            }).ContinueWith(task => {
+                if (IsDisposed || _closing || requestVersion != _guideRefreshVersion) return;
+                if (task.IsFaulted)
                 {
-                    CatalogItem rowItem = row.Tag as CatalogItem;
-                    if (rowItem != null && ChannelGuideRules.Key(rowItem) == selectedKey)
+                    Exception error = task.Exception == null ? null : task.Exception.GetBaseException();
+                    AppDiagnostics.Write("smart-guide-filter", error);
+                    return;
+                }
+
+                _guideActiveCategory = task.Result.SelectedCategory;
+                _guideFilteredItems = task.Result.Items ?? new List<CatalogItem>();
+                RefreshGuideCategories(task.Result.Categories ?? new List<KeyValuePair<string, int>>());
+
+                _guideUpdatingList = true;
+                _guideChannels.BeginUpdate();
+                _guideChannels.Items.Clear();
+                int show = Math.Min(_guideShown, _guideFilteredItems.Count);
+                for (int i = 0; i < show; i++)
+                {
+                    CatalogItem item = _guideFilteredItems[i];
+                    string imageKey = GuideImageKey(item);
+                    if (!_guideImages.Images.ContainsKey(imageKey))
+                        _guideImages.Images.Add(imageKey, CreateGuidePlaceholder(item.Name));
+                    ListViewItem row = new ListViewItem(item.Name ?? "Canal sem nome") {
+                        Tag = item, ImageKey = imageKey,
+                        ToolTipText = String.IsNullOrWhiteSpace(item.Category) ? "Sem categoria" : item.Category
+                    };
+                    row.SubItems.Add(String.IsNullOrWhiteSpace(item.Category) ? "Outros" : item.Category);
+                    _guideChannels.Items.Add(row);
+                    if (!String.IsNullOrWhiteSpace(item.Logo)) LoadGuideLogoAsync(item, imageKey);
+                }
+
+                if (show > 0 && _guideSelectedItem != null)
+                {
+                    string selectedKey = ChannelGuideRules.Key(_guideSelectedItem);
+                    foreach (ListViewItem row in _guideChannels.Items)
                     {
-                        row.Selected = true;
-                        row.Focused = true;
-                        break;
+                        CatalogItem rowItem = row.Tag as CatalogItem;
+                        if (rowItem != null && ChannelGuideRules.Key(rowItem) == selectedKey)
+                        {
+                            row.Selected = true;
+                            row.Focused = true;
+                            break;
+                        }
                     }
                 }
-            }
-            _guideChannels.EndUpdate();
-            _guideUpdatingList = false;
-            _guideLoadMoreButton.Visible = _guideFilteredItems.Count > show;
-            _guideLoadMoreButton.Text = _guideFilteredItems.Count > show
-                ? "MOSTRAR MAIS  (" + (_guideFilteredItems.Count - show).ToString("N0") + ")"
-                : "FIM DA LISTA";
-            if (_guideSelectedItem == null && _guideFilteredItems.Count > 0) UpdateGuidePreview();
-        }
-
-        private void RefreshGuideCategories()
-        {
-            List<CatalogItem> liveItems = CatalogView.Filter(_state.Items, "Live", "", "", CancellationToken.None);
-            RefreshGuideCategories(ChannelGuideRules.CategoryCounts(liveItems, _state));
+                _guideChannels.EndUpdate();
+                _guideUpdatingList = false;
+                _guideLoadMoreButton.Visible = _guideFilteredItems.Count > show;
+                _guideLoadMoreButton.Text = _guideFilteredItems.Count > show
+                    ? "MOSTRAR MAIS  (" + (_guideFilteredItems.Count - show).ToString("N0") + ")"
+                    : "FIM DA LISTA";
+                if (_guideSelectedItem == null && _guideFilteredItems.Count > 0) UpdateGuidePreview();
+            }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
         private void RefreshGuideCategories(List<KeyValuePair<string, int>> counts)
@@ -2644,10 +2676,9 @@ namespace XenaTV.Windows
                                 _guideLogoPending.Remove(url);
                                 if (thumbnail != null && _guideImages != null && !_closing)
                                 {
-                                    if (!_guideImages.Images.ContainsKey(imageKey))
-                                        _guideImages.Images.Add(imageKey, thumbnail);
-                                    else
-                                        thumbnail.Dispose();
+                                    if (_guideImages.Images.ContainsKey(imageKey))
+                                        _guideImages.Images.RemoveByKey(imageKey);
+                                    _guideImages.Images.Add(imageKey, thumbnail);
                                     _guideLogoLoaded.Add(url);
                                     if (_guideChannels != null) _guideChannels.Invalidate();
                                 }
@@ -3268,6 +3299,10 @@ namespace XenaTV.Windows
             nullableState.Normalize();
             Check(nullableState.Sources.Count == 1 && nullableState.Items.Count == 1,
                 "normalização remove registros nulos do catálogo restaurado", ref failures);
+            AppState guideDefaults = new AppState { FavoriteItemKeys = null, RecentItemKeys = null };
+            guideDefaults.Normalize();
+            Check(guideDefaults.FavoriteItemKeys != null && guideDefaults.RecentItemKeys != null,
+                "preferências do guia inteligente inicializam em catálogos antigos", ref failures);
             Source source = new Source { Id = "source-fixture", Kind = "M3U_FILE", Address = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "synthetic-library.m3u")), Name = "Fixture local" };
             try
             {
