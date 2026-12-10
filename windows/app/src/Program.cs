@@ -4642,6 +4642,13 @@ namespace XenaTV.Windows
                     parsedEpg["news.id"][0].Title == "Jornal da Noite" &&
                     parsedEpg["news.id"][0].Description == "Resumo do dia",
                     "parser XMLTV associa canais, prioriza título em português e lê descrição", ref failures);
+                string xmlTvWithDeclaration = "<?xml version=\"1.0\" encoding=\"utf-8\"?>" + xmlTvFixture;
+                using (MemoryStream epgBytes = new MemoryStream(Encoding.UTF8.GetBytes(xmlTvWithDeclaration)))
+                {
+                    Dictionary<string, List<EpgProgram>> parsedEpgStream = EpgCatalog.Parse(epgBytes, CancellationToken.None);
+                    Check(parsedEpgStream.ContainsKey("news.id") && parsedEpgStream["news.id"][0].Title == "Jornal da Noite",
+                        "parser XMLTV respeita a codificação declarada no fluxo", ref failures);
+                }
                 bool epgDtdRejected = false;
                 try
                 {
