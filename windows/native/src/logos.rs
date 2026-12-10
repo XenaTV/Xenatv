@@ -194,7 +194,7 @@ fn baixar_logo(endereco: &str) -> Result<ColorImage, ()> {
 }
 
 /// Aceita apenas IPs globalmente roteáveis para requisições de imagens.
-fn ip_publico(ip: IpAddr) -> bool {
+pub(crate) fn ip_publico(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => {
             let o = ip.octets();
