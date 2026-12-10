@@ -1343,49 +1343,80 @@ namespace XenaTV.Windows
 
         public static List<KeyValuePair<string, int>> CategoryCounts(IList<CatalogItem> channels, AppState state)
         {
+            return CategoryCounts(channels, state, CancellationToken.None);
+        }
+
+        public static List<KeyValuePair<string, int>> CategoryCounts(IList<CatalogItem> channels, AppState state, CancellationToken cancellationToken)
+        {
             int total = channels == null ? 0 : channels.Count;
             int recent = 0, favorites = 0;
+            HashSet<string> recentKeys = new HashSet<string>(
+                state == null || state.RecentItemKeys == null ? Enumerable.Empty<string>() : state.RecentItemKeys,
+                StringComparer.Ordinal);
+            HashSet<string> favoriteKeys = new HashSet<string>(
+                state == null || state.FavoriteItemKeys == null ? Enumerable.Empty<string>() : state.FavoriteItemKeys,
+                StringComparer.Ordinal);
             Dictionary<string, int> groups = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             if (channels != null)
             {
+                int index = 0;
                 foreach (CatalogItem item in channels)
                 {
+                    if ((index++ & 127) == 0) cancellationToken.ThrowIfCancellationRequested();
                     if (item == null) continue;
-                    if (state != null && state.RecentItemKeys != null && state.RecentItemKeys.Contains(Key(item))) recent++;
-                    if (IsFavorite(state, item)) favorites++;
+                    string key = Key(item);
+                    if (recentKeys.Contains(key)) recent++;
+                    if (favoriteKeys.Contains(key)) favorites++;
                     string group = String.IsNullOrWhiteSpace(item.Category) ? "Outros" : item.Category.Trim();
                     int count;
                     groups.TryGetValue(group, out count);
                     groups[group] = count + 1;
                 }
             }
+            cancellationToken.ThrowIfCancellationRequested();
             List<KeyValuePair<string, int>> result = new List<KeyValuePair<string, int>>();
             result.Add(new KeyValuePair<string, int>("Todos", total));
             result.Add(new KeyValuePair<string, int>("Recentes", recent));
             result.Add(new KeyValuePair<string, int>("Favoritos", favorites));
             foreach (KeyValuePair<string, int> group in groups.OrderBy(entry => entry.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
                 result.Add(group);
+            }
             return result;
         }
 
         public static List<CatalogItem> Filter(IList<CatalogItem> channels, AppState state, string category, string query)
         {
+            return Filter(channels, state, category, query, CancellationToken.None);
+        }
+
+        public static List<CatalogItem> Filter(IList<CatalogItem> channels, AppState state, string category, string query, CancellationToken cancellationToken)
+        {
             List<CatalogItem> result = new List<CatalogItem>();
             string selected = String.IsNullOrWhiteSpace(category) ? "Todos" : category.Trim();
             string term = (query ?? "").Trim();
             if (channels == null) return result;
+            HashSet<string> recentKeys = new HashSet<string>(
+                state == null || state.RecentItemKeys == null ? Enumerable.Empty<string>() : state.RecentItemKeys,
+                StringComparer.Ordinal);
+            HashSet<string> favoriteKeys = new HashSet<string>(
+                state == null || state.FavoriteItemKeys == null ? Enumerable.Empty<string>() : state.FavoriteItemKeys,
+                StringComparer.Ordinal);
 
+            int index = 0;
             foreach (CatalogItem item in channels)
             {
+                if ((index++ & 127) == 0) cancellationToken.ThrowIfCancellationRequested();
                 if (item == null) continue;
                 string key = Key(item);
                 if (String.Equals(selected, "Recentes", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (state == null || state.RecentItemKeys == null || !state.RecentItemKeys.Contains(key)) continue;
+                    if (!recentKeys.Contains(key)) continue;
                 }
                 else if (String.Equals(selected, "Favoritos", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (!IsFavorite(state, item)) continue;
+                    if (!favoriteKeys.Contains(key)) continue;
                 }
                 else if (!String.Equals(selected, "Todos", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1406,6 +1437,7 @@ namespace XenaTV.Windows
                     .ToDictionary(entry => entry.key, entry => entry.index, StringComparer.Ordinal);
                 result = result.OrderBy(item => order.ContainsKey(Key(item)) ? order[Key(item)] : Int32.MaxValue).ToList();
             }
+            cancellationToken.ThrowIfCancellationRequested();
             return result;
         }
     }
@@ -2232,6 +2264,7 @@ namespace XenaTV.Windows
         private List<CatalogItem> _guideFilteredItems = new List<CatalogItem>();
         private int _guideShown = 160;
         private int _guideRefreshVersion;
+        private CancellationTokenSource _guideFilterCancellation;
         private bool _guideUpdatingList;
         private Button _playPauseButton;
         private Button _fullScreenButton;
@@ -2478,6 +2511,7 @@ namespace XenaTV.Windows
                 CloseFullScreen(false);
                 _closing = true;
                 _filterTimer.Stop(); _playerTimer.Stop();
+                if (_guideFilterCancellation != null) { _guideFilterCancellation.Cancel(); _guideFilterCancellation = null; }
                 PersistPlaybackProgress(true);
                 _catalogRefreshVersion++;
                 CancelCatalogFilter();
@@ -3139,20 +3173,29 @@ namespace XenaTV.Windows
             string selectedCategory = _guideActiveCategory;
             string query = _search.Text;
             int requestVersion = ++_guideRefreshVersion;
+            CancellationTokenSource previous = _guideFilterCancellation;
+            if (previous != null) previous.Cancel();
+            CancellationTokenSource current = new CancellationTokenSource();
+            _guideFilterCancellation = current;
+            CancellationToken cancellationToken = current.Token;
 
             Task.Run(() => {
+                cancellationToken.ThrowIfCancellationRequested();
                 List<CatalogItem> liveItems = CatalogView.Filter(
-                    itemSnapshot, "Live", "", "", CancellationToken.None);
-                List<KeyValuePair<string, int>> counts = ChannelGuideRules.CategoryCounts(liveItems, guideState);
+                    itemSnapshot, "Live", "", "", cancellationToken);
+                List<KeyValuePair<string, int>> counts = ChannelGuideRules.CategoryCounts(liveItems, guideState, cancellationToken);
                 bool categoryExists = counts.Any(pair =>
                     String.Equals(pair.Key, selectedCategory, StringComparison.OrdinalIgnoreCase));
                 string resolvedCategory = categoryExists ? selectedCategory : "Todos";
-                List<CatalogItem> filtered = ChannelGuideRules.Filter(liveItems, guideState, resolvedCategory, query);
+                List<CatalogItem> filtered = ChannelGuideRules.Filter(liveItems, guideState, resolvedCategory, query, cancellationToken);
                 return new SmartGuideRefreshResult {
                     Categories = counts, Items = filtered, SelectedCategory = resolvedCategory
                 };
-            }).ContinueWith(task => {
+            }, cancellationToken).ContinueWith(task => {
+                if (Object.ReferenceEquals(_guideFilterCancellation, current)) _guideFilterCancellation = null;
+                current.Dispose();
                 if (IsDisposed || _closing || requestVersion != _guideRefreshVersion) return;
+                if (task.IsCanceled) return;
                 if (task.IsFaulted)
                 {
                     Exception error = task.Exception == null ? null : task.Exception.GetBaseException();
@@ -4355,6 +4398,22 @@ namespace XenaTV.Windows
                     catch (OperationCanceledException) { cancellationObserved = true; }
                 }
                 Check(cancellationObserved, "filtro obedece cancelamento de busca obsoleta", ref failures);
+                bool guideFilterCancellationObserved = false;
+                using (CancellationTokenSource guideCancelled = new CancellationTokenSource())
+                {
+                    guideCancelled.Cancel();
+                    try { ChannelGuideRules.Filter(new[] { guideOne, guideTwo }, guideState, "Todos", "", guideCancelled.Token); }
+                    catch (OperationCanceledException) { guideFilterCancellationObserved = true; }
+                }
+                Check(guideFilterCancellationObserved, "guia inteligente interrompe filtros obsoletos", ref failures);
+                bool guideCategoryCancellationObserved = false;
+                using (CancellationTokenSource guideCategoryCancelled = new CancellationTokenSource())
+                {
+                    guideCategoryCancelled.Cancel();
+                    try { ChannelGuideRules.CategoryCounts(new[] { guideOne, guideTwo }, guideState, guideCategoryCancelled.Token); }
+                    catch (OperationCanceledException) { guideCategoryCancellationObserved = true; }
+                }
+                Check(guideCategoryCancellationObserved, "contagem de categorias do guia respeita cancelamento", ref failures);
                 bool episodeCancellationObserved = false;
                 using (CancellationTokenSource episodeCancelled = new CancellationTokenSource())
                 {
