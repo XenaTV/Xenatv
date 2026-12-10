@@ -453,21 +453,25 @@ namespace XenaTV.Windows
                             throw new InvalidDataException("A fonte XMLTV respondeu HTTP " + (int)response.StatusCode + ".");
                         if (response.ContentLength > MaxDocumentCharacters)
                             throw new InvalidDataException("O arquivo XMLTV excede o limite de 64 MiB.");
-                        Dictionary<string, List<EpgProgram>> feed = Parse(response.GetResponseStream(), cancellationToken);
-                        foreach (KeyValuePair<string, List<EpgProgram>> entry in feed)
+                        using (StreamReader epgReader = new StreamReader(response.GetResponseStream(), Encoding.UTF8, true))
                         {
-                            List<EpgProgram> destination;
-                            if (!merged.TryGetValue(entry.Key, out destination))
+                            Dictionary<string, List<EpgProgram>> feed = Parse(epgReader, cancellationToken);
+                            foreach (KeyValuePair<string, List<EpgProgram>> entry in feed)
                             {
-                                destination = new List<EpgProgram>();
-                                merged.Add(entry.Key, destination);
-                            }
-                            foreach (EpgProgram program in entry.Value)
-                            {
-                                if (destination.Count >= MaxProgramsPerChannel) break;
-                                destination.Add(program);
+                                List<EpgProgram> destination;
+                                if (!merged.TryGetValue(entry.Key, out destination))
+                                {
+                                    destination = new List<EpgProgram>();
+                                    merged.Add(entry.Key, destination);
+                                }
+                                foreach (EpgProgram program in entry.Value)
+                                {
+                                    if (destination.Count >= MaxProgramsPerChannel) break;
+                                    destination.Add(program);
+                                }
                             }
                         }
+
                     }
                 }
                 catch (OperationCanceledException) { throw; }
