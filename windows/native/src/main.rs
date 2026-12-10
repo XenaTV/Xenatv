@@ -471,7 +471,7 @@ impl XenaTv {
         };
     }
 
-    fn indices_visiveis(&mut self) -> Arc<Vec<usize>> {
+    fn indices_visiveis(&mut self) -> Vec<usize> {
         let busca = catalogo::normalizar_busca(self.busca.trim());
         let chave = format!(
             "{}|{}|{}|{}|{}|{}",
@@ -482,30 +482,33 @@ impl XenaTv {
             self.versao_favoritos,
             self.versao_recentes
         );
-
-        if chave != self.chave_indices_cache {
-            let base: Vec<usize> = match self.aba.as_str() {
-                "Favoritos" => self.catalogo.canais.iter().enumerate()
-                    .filter_map(|(i, c)| self.favoritos.contains(&c.url).then_some(i)).collect(),
-                "Recentes" => self.recentes.iter().filter_map(|url|
-                    self.catalogo.canais.iter().position(|c| &c.url == url)).collect(),
-                "Filmes e Séries" => self.catalogo.filtrar(&self.pasta, ""),
-                _ if !busca.is_empty() => (0..self.catalogo.canais.len()).collect(),
-                _ => self.catalogo.filtrar(&self.pasta, ""),
-            };
-
-            let filtrados = base.into_iter().filter(|&i| {
-                let canal = &self.catalogo.canais[i];
-                busca.is_empty() || canal.texto_busca.contains(&busca)
-            }).collect();
-
-            self.indices_cache = Arc::new(filtrados);
-            self.chave_indices_cache = chave;
+        if self.chave_indices_cache == chave {
+            return self.indices_cache.as_ref().clone();
         }
 
-        Arc::clone(&self.indices_cache)
-    }
+        let base: Vec<usize> = match self.aba.as_str() {
+            "Favoritos" => self.catalogo.canais.iter().enumerate()
+                .filter_map(|(i, c)| self.favoritos.contains(&c.url).then_some(i)).collect(),
+            "Recentes" => self.recentes.iter().filter_map(|url|
+                self.catalogo.canais.iter().position(|c| &c.url == url)).collect(),
+            "Filmes e Séries" => self.catalogo.filtrar(&self.pasta, ""),
+            "Ao Vivo" => self.catalogo.filtrar("Todos os canais", ""),
+            _ if !busca.is_empty() => (0..self.catalogo.canais.len()).collect(),
+            _ => self.catalogo.filtrar(&self.pasta, ""),
+        };
 
+        let resultado: Vec<usize> = base.into_iter().filter(|&i| {
+            let canal = &self.catalogo.canais[i];
+            if self.aba == "Ao Vivo" && canal.tipo != catalogo::TipoConteudo::Canal {
+                return false;
+            }
+            busca.is_empty() || canal.texto_busca.contains(&busca)
+        }).collect();
+
+        self.chave_indices_cache = chave;
+        self.indices_cache = Arc::new(resultado.clone());
+        resultado
+    }
     fn selecionar_posicao_visivel(&mut self, posicao: usize) {
         let itens = self.indices_visiveis();
         if let Some(&indice) = itens.get(posicao) {
