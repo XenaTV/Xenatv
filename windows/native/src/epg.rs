@@ -195,8 +195,7 @@ pub fn parsear_xmltv(xml: &str) -> Result<Guia, String> {
             }
             Ok(Event::Text(texto)) => {
                 if let Some(campo) = campo_atual {
-                    let valor = texto.xml_content(XmlVersion::Implicit1_0)
-                        .map_err(|_| "O XMLTV contém texto inválido.".to_string())?;
+                    let valor = texto.xml_content(XmlVersion::Implicit1_0).into_owned();
                     match campo {
                         CampoTexto::NomeCanal => if let Some(canal) = canal_atual.as_mut() { limitar_texto(&mut canal.nome, &valor); },
                         CampoTexto::Titulo => if let Some(programa) = programa_atual.as_mut() { limitar_texto(&mut programa.titulo, &valor); },
