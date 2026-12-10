@@ -21,15 +21,17 @@ As coleções inteligentes ficam no início da navegação:
 
 As pastas de categoria padrão seguem a ordem de catálogo do SaimoWin:
 1. TV Aberta
-2. Filmes e Séries
-3. Esportes
-4. Notícias
-5. Infantil
-6. Documentários
-7. Pluto TV
-8. 24 Horas
-9. Variedades
-10. Adulto
+2. Filmes e Séries (coleção conjunta)
+3. Filmes
+4. Séries
+5. Esportes
+6. Notícias
+7. Infantil
+8. Documentários
+9. Pluto TV
+10. 24 Horas
+11. Variedades
+12. Adulto
 
 Essas categorias são atalhos/pastas padrão; além delas, toda categoria/grupo original encontrado nas listas deve existir como pasta própria, sem perder o nome original.
 
