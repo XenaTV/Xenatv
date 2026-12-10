@@ -5,22 +5,36 @@ const TAMANHO_MAXIMO_LISTA: u64 = 128 * 1024 * 1024;
 
 /// Baixa uma lista M3U/M3U8 pela rede sem bloquear a thread da interface.
 /// O chamador deve executar esta função em uma thread de trabalho.
-pub fn baixar_lista_m3u(endereco: &str) -> Result<String, String> {
-    let url = reqwest::Url::parse(endereco.trim())
-        .map_err(|_| "O endereço informado não é uma URL válida.".to_string())?;
-
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err("A fonte precisa usar HTTP ou HTTPS.".into());
+fn validar_url_http(mut url: reqwest::Url) -> Result<reqwest::Url, String> {
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err("A fonte precisa usar um endereço HTTP ou HTTPS válido.".into());
     }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("Informe o servidor sem credenciais embutidas no endereço.".into());
+    }
+    url.set_fragment(None);
+    Ok(url)
+}
 
-    let cliente = reqwest::blocking::Client::builder()
+fn criar_cliente(permitir_redirecionamento: bool) -> Result<reqwest::blocking::Client, String> {
+    let redirecionamento = if permitir_redirecionamento {
+        reqwest::redirect::Policy::limited(5)
+    } else {
+        reqwest::redirect::Policy::none()
+    };
+    reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(35))
         .connect_timeout(Duration::from_secs(12))
         .user_agent(concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION")))
-        .redirect(reqwest::redirect::Policy::limited(5))
+        .redirect(redirecionamento)
         .build()
-        .map_err(|_| "Não foi possível preparar a conexão segura.".to_string())?;
+        .map_err(|_| "Não foi possível preparar a conexão segura.".to_string())
+}
 
+fn ler_lista_da_url(
+    cliente: &reqwest::blocking::Client,
+    url: reqwest::Url,
+) -> Result<String, String> {
     let resposta = cliente.get(url).send()
         .map_err(|_| "Falha de rede ao acessar a fonte. Verifique a conexão e tente novamente.".to_string())?;
     if !resposta.status().is_success() {
@@ -43,7 +57,10 @@ pub fn baixar_lista_m3u(endereco: &str) -> Result<String, String> {
     let texto = String::from_utf8_lossy(&bytes).into_owned();
     let inicio = texto.trim_start_matches('\u{feff}').trim_start();
     let parece_m3u = inicio.starts_with("#EXTM3U")
-        || texto.lines().any(|linha| linha.trim().starts_with("#EXTINF:") || linha.trim().starts_with("#extinf:"));
+        || texto.lines().any(|linha| {
+            let linha = linha.trim();
+            linha.starts_with("#EXTINF:") || linha.starts_with("#extinf:")
+        });
 
     if !parece_m3u {
         return Err("O conteúdo recebido não parece ser uma lista M3U/M3U8 válida.".into());
@@ -52,9 +69,74 @@ pub fn baixar_lista_m3u(endereco: &str) -> Result<String, String> {
     Ok(texto)
 }
 
+/// Baixa uma lista M3U/M3U8 pela rede. Execute em uma thread de trabalho.
+pub fn baixar_lista_m3u(endereco: &str) -> Result<String, String> {
+    let url = reqwest::Url::parse(endereco.trim())
+        .map_err(|_| "O endereço informado não é uma URL válida.".to_string())?;
+    let url = validar_url_http(url)?;
+    let cliente = criar_cliente(true)?;
+    ler_lista_da_url(&cliente, url)
+}
+
+/// Monta endpoint Xtream Codes API sem concatenar manualmente credenciais.
+pub fn montar_url_xtream(
+    servidor: &str,
+    usuario: &str,
+    senha: &str,
+) -> Result<reqwest::Url, String> {
+    if usuario.trim().is_empty() || senha.is_empty() {
+        return Err("Preencha usuário e senha da fonte Xtream.".into());
+    }
+    let mut url = reqwest::Url::parse(servidor.trim())
+        .map_err(|_| "Informe o endereço base do servidor Xtream.".to_string())?;
+    url = validar_url_http(url)?;
+    url.set_path("/get.php");
+    url.set_query(None);
+    url.query_pairs_mut()
+        .append_pair("username", usuario)
+        .append_pair("password", senha)
+        .append_pair("type", "m3u_plus")
+        .append_pair("output", "ts");
+    Ok(url)
+}
+
+/// Autentica na fonte Xtream e baixa M3U. Credenciais ficam apenas em memória
+/// durante a requisição e não são incluídas em erros ou persistidas em disco.
+pub fn baixar_lista_xtream(
+    servidor: &str,
+    usuario: &str,
+    senha: &str,
+) -> Result<String, String> {
+    let url = montar_url_xtream(servidor, usuario, senha)?;
+    // Não seguir redirects com query contendo usuário/senha.
+    let cliente = criar_cliente(false)?;
+    ler_lista_da_url(&cliente, url)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cria_endpoint_xtream_com_parametros_codificados() {
+        let url = montar_url_xtream(
+            "https://iptv.example:8443/",
+            "usuario teste",
+            "segredo&com=sinais",
+        ).unwrap();
+        assert_eq!(url.path(), "/get.php");
+        let pares: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(pares.get("username").map(String::as_str), Some("usuario teste"));
+        assert_eq!(pares.get("password").map(String::as_str), Some("segredo&com=sinais"));
+        assert_eq!(pares.get("type").map(String::as_str), Some("m3u_plus"));
+        assert_eq!(pares.get("output").map(String::as_str), Some("ts"));
+    }
+
+    #[test]
+    fn rejeita_servidor_xtream_com_esquema_nao_http() {
+        assert!(montar_url_xtream("ftp://iptv.example", "u", "p").is_err());
+        assert!(montar_url_xtream("https://iptv.example", "", "p").is_err());
+    }
 
     #[test]
     fn aceita_somente_esquemas_http_e_https() {
