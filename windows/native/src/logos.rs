@@ -153,7 +153,11 @@ fn baixar_logo(cliente: &Client, endereco: &str) -> Result<ColorImage, ()> {
         return Err(());
     }
 
-    let dimensoes = image::ImageReader::new(std::io::Cursor::new(bytes.as_slice()))
+    decodificar_logo(&bytes)
+}
+
+fn decodificar_logo(bytes: &[u8]) -> Result<ColorImage, ()> {
+    let dimensoes = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|_| ())?
         .into_dimensions()
@@ -167,8 +171,31 @@ fn baixar_logo(cliente: &Client, endereco: &str) -> Result<ColorImage, ()> {
 
     // A dimensão foi validada antes da alocação completa. Reduz logos grandes
     // para uma miniatura uniforme, evitando texturas de tamanho desnecessário.
-    let imagem = image::load_from_memory(&bytes).map_err(|_| ())?;
+    let imagem = image::load_from_memory(bytes).map_err(|_| ())?;
     let miniatura = imagem.thumbnail(128, 128).to_rgba8();
     let tamanho = [miniatura.width() as usize, miniatura.height() as usize];
     Ok(ColorImage::from_rgba_unmultiplied(tamanho, miniatura.as_raw()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+
+    #[test]
+    fn decodifica_logo_png_e_reduz_para_miniatura() {
+        let imagem = RgbaImage::from_pixel(300, 180, Rgba([120, 80, 220, 255]));
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(imagem)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .expect("png deve ser codificado");
+
+        let resultado = decodificar_logo(bytes.get_ref()).expect("png deve ser decodificado");
+        assert_eq!(resultado.size, [128, 77]);
+    }
+
+    #[test]
+    fn rejeita_html_e_dados_que_nao_sao_imagem() {
+        assert!(decodificar_logo(b"<html>not an image</html>").is_err());
+    }
 }
