@@ -166,23 +166,28 @@ impl XenaTv {
         if ((!fav_dat.exists() && fav_legacy.exists()) || (!recent_dat.exists() && recent_legacy.exists()))
             && !erro_fav && !erro_recent
         {
-            self.salvar_estado();
-            if fav_dat.exists() && recent_dat.exists() {
-                let _ = std::fs::remove_file(fav_legacy);
-                let _ = std::fs::remove_file(recent_legacy);
+            match self.salvar_estado() {
+                Ok(()) => {
+                    if fav_dat.exists() && recent_dat.exists() {
+                        let _ = std::fs::remove_file(fav_legacy);
+                        let _ = std::fs::remove_file(recent_legacy);
+                    }
+                }
+                Err(erro) => self.status = format!("Não foi possível proteger os dados antigos: {erro}"),
             }
         }
     }
 
-    fn salvar_estado(&self) {
+    fn salvar_estado(&self) -> Result<(), String> {
         let pasta = Self::pasta_dados();
-        if std::fs::create_dir_all(&pasta).is_err() {
-            return;
-        }
+        std::fs::create_dir_all(&pasta)
+            .map_err(|erro| format!("Não foi possível criar a pasta de dados: {erro}"))?;
+
         let mut favoritos: Vec<_> = self.favoritos.iter().cloned().collect();
         favoritos.sort();
-        let _ = gravar_estado_protegido(&pasta.join("favorites.dat"), &favoritos.join("\n"));
-        let _ = gravar_estado_protegido(&pasta.join("recent.dat"), &self.recentes.join("\n"));
+        gravar_estado_protegido(&pasta.join("favorites.dat"), &favoritos.join("\n"))?;
+        gravar_estado_protegido(&pasta.join("recent.dat"), &self.recentes.join("\n"))?;
+        Ok(())
     }
 
     fn abrir_lista_de_teste_local(&mut self) {
@@ -330,20 +335,29 @@ impl XenaTv {
             self.recentes.truncate(40);
             self.versao_recentes = self.versao_recentes.wrapping_add(1);
             self.selecionado = Some(indice);
-            self.status = match self.player.play(&url, self.volume.round().clamp(0.0, 100.0) as u8) {
+            let status_player = match self.player.play(&url, self.volume.round().clamp(0.0, 100.0) as u8) {
                 Ok(()) => format!("Solicitação enviada ao mpv: {nome}"),
                 Err(erro) => format!("Canal selecionado: {nome} · {erro}"),
             };
-            self.salvar_estado();
+            self.status = match self.salvar_estado() {
+                Ok(()) => status_player,
+                Err(erro) => format!("{status_player} · Histórico não salvo: {erro}"),
+            };
         }
     }
 
     fn alternar_favorito(&mut self, url: &str) {
-        if !self.favoritos.remove(url) {
+        let mensagem = if self.favoritos.remove(url) {
+            "Favorito removido."
+        } else {
             self.favoritos.insert(url.to_string());
-        }
+            "Favorito adicionado."
+        };
         self.versao_favoritos = self.versao_favoritos.wrapping_add(1);
-        self.salvar_estado();
+        self.status = match self.salvar_estado() {
+            Ok(()) => mensagem.into(),
+            Err(erro) => format!("{mensagem} Não foi possível salvar no disco: {erro}"),
+        };
     }
 
     fn indices_visiveis(&mut self) -> Arc<Vec<usize>> {
