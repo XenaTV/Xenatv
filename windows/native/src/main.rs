@@ -406,7 +406,7 @@ impl XenaTv {
     }
 
     fn indices_visiveis(&mut self) -> Arc<Vec<usize>> {
-        let busca = self.busca.trim().to_lowercase();
+        let busca = catalogo::normalizar_busca(self.busca.trim());
         let chave = format!(
             "{}|{}|{}|{}|{}|{}",
             self.aba,
