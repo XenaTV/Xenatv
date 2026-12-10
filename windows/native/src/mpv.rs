@@ -1,7 +1,7 @@
 use std::{
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{mpsc::{self, Sender}, Arc, Mutex},
     thread,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -9,12 +9,13 @@ use std::{
 pub struct MpvPlayer {
     child: Option<Child>,
     pipe: Option<String>,
+    comandos: Option<Sender<serde_json::Value>>,
     ultimo_erro: Arc<Mutex<Option<String>>>,
 }
 
 impl Default for MpvPlayer {
     fn default() -> Self {
-        Self { child: None, pipe: None, ultimo_erro: Arc::new(Mutex::new(None)) }
+        Self { child: None, pipe: None, comandos: None, ultimo_erro: Arc::new(Mutex::new(None)) }
     }
 }
 
@@ -47,7 +48,7 @@ impl MpvPlayer {
         if let Some(child) = self.child.as_mut() {
             match child.try_wait() {
                 Ok(None) => return Ok(()),
-                Ok(Some(_)) => { self.child = None; self.pipe = None; }
+                Ok(Some(_)) => { self.child = None; self.pipe = None; self.comandos = None; }
                 Err(erro) => return Err(format!("Não foi possível consultar o mpv: {erro}")),
             }
         }
@@ -78,7 +79,21 @@ impl MpvPlayer {
             .map_err(|erro| format!("Não foi possível iniciar o mpv: {erro}"))?;
 
         self.child = Some(child);
-        self.pipe = Some(pipe);
+        self.pipe = Some(pipe.clone());
+
+        // Uma única fila serializa IPC e mantém pausa/volume fora da thread da UI.
+        let (enviar, receber) = mpsc::channel::<serde_json::Value>();
+        let ultimo_erro = Arc::clone(&self.ultimo_erro);
+        thread::spawn(move || {
+            while let Ok(comando) = receber.recv() {
+                if let Err(mensagem) = enviar_comando(&pipe, comando) {
+                    if let Ok(mut erro) = ultimo_erro.lock() {
+                        *erro = Some(mensagem);
+                    }
+                }
+            }
+        });
+        self.comandos = Some(enviar);
         Ok(())
     }
 
@@ -96,17 +111,9 @@ impl MpvPlayer {
 
     pub fn play(&mut self, url: &str) -> Result<(), String> {
         self.garantir_iniciado()?;
-        let pipe = self.pipe.clone().ok_or_else(|| "Canal IPC do mpv indisponível.".to_string())?;
-        let url = url.to_string();
-        let ultimo_erro = Arc::clone(&self.ultimo_erro);
-        if let Ok(mut erro) = ultimo_erro.lock() { *erro = None; }
-        thread::spawn(move || {
-            let resultado = enviar_comando(&pipe, serde_json::json!({"command": ["set_property", "volume", 85]}))
-                .and_then(|_| enviar_comando(&pipe, serde_json::json!({"command": ["loadfile", url, "replace"]})));
-            if let Err(mensagem) = resultado {
-                if let Ok(mut erro) = ultimo_erro.lock() { *erro = Some(mensagem); }
-            }
-        });
+        if let Ok(mut erro) = self.ultimo_erro.lock() { *erro = None; }
+        self.enviar(serde_json::json!({"command": ["set_property", "volume", 85]}))?;
+        self.enviar(serde_json::json!({"command": ["loadfile", url, "replace"]}))?;
         Ok(())
     }
 
@@ -127,8 +134,8 @@ impl MpvPlayer {
     }
 
     fn enviar(&self, comando: serde_json::Value) -> Result<(), String> {
-        let pipe = self.pipe.as_ref().ok_or_else(|| "O player ainda não foi iniciado.".to_string())?;
-        enviar_comando(pipe, comando)
+        let fila = self.comandos.as_ref().ok_or_else(|| "O player ainda não foi iniciado.".to_string())?;
+        fila.send(comando).map_err(|_| "A fila de comandos do mpv foi encerrada.".to_string())
     }
 }
 
