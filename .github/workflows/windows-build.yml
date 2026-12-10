@@ -5,6 +5,7 @@ on:
     branches:
       - windows-v0.1
       - windows-playback-layout-fix
+      - windows-complete-polish
     paths:
       - "windows/**"
       - ".github/workflows/windows-build.yml"
