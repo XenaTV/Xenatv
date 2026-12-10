@@ -4,6 +4,7 @@ mod catalogo;
 mod fontes;
 mod mpv;
 mod logos;
+mod epg;
 
 use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Stroke, Vec2};
 use serde::{Deserialize, Serialize};
@@ -19,11 +20,14 @@ use std::{
     path::PathBuf,
     sync::{mpsc::{self, Receiver, TryRecvError}, Arc},
     thread,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const VERSAO_CACHE_CATALOGO: u8 = 1;
 const LIMITE_CACHE_CATALOGO_BYTES: usize = 128 * 1024 * 1024;
+const VERSAO_CACHE_GUIA: u8 = 1;
+const LIMITE_CACHE_GUIA_BYTES: u64 = 128 * 1024 * 1024;
+const ALTURA_LINHA_CANAL: f32 = 78.0;
 
 #[derive(Serialize, Deserialize)]
 struct CacheCatalogo {
@@ -42,6 +46,17 @@ struct ResultadoImportacao {
 struct ResultadoRestauracao {
     catalogo: catalogo::Catalogo,
     pastas: Vec<(String, usize)>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CacheGuia {
+    versao: u8,
+    guia: epg::Guia,
+}
+
+struct ResultadoGuiaImportacao {
+    guia: epg::Guia,
+    aviso_persistencia: Option<String>,
 }
 
 fn serializar_cache_catalogo(catalogo: &catalogo::Catalogo) -> Result<String, String> {
@@ -275,6 +290,10 @@ struct XenaTv {
     xtream_servidor: String,
     xtream_usuario: String,
     xtream_senha: String,
+    url_epg: String,
+    guia: epg::Guia,
+    importacao_epg_em_andamento: Option<Receiver<Result<ResultadoGuiaImportacao, String>>>,
+    restauracao_epg_em_andamento: Option<Receiver<Result<epg::Guia, String>>>,
     importacao_em_andamento: Option<Receiver<Result<ResultadoImportacao, String>>>,
     restauracao_catalogo_em_andamento: Option<Receiver<Result<ResultadoRestauracao, String>>>,
     player: mpv::MpvPlayer,
@@ -310,6 +329,10 @@ impl Default for XenaTv {
             xtream_servidor: String::new(),
             xtream_usuario: String::new(),
             xtream_senha: String::new(),
+            url_epg: String::new(),
+            guia: epg::Guia::default(),
+            importacao_epg_em_andamento: None,
+            restauracao_epg_em_andamento: None,
             importacao_em_andamento: None,
             restauracao_catalogo_em_andamento: None,
             player: mpv::MpvPlayer::default(),
@@ -322,6 +345,7 @@ impl Default for XenaTv {
         app.carregar_estado();
         app.carregar_config_mpv();
         app.carregar_config_volume();
+        app.iniciar_restauracao_guia();
         app
     }
 }
@@ -533,6 +557,181 @@ impl XenaTv {
         };
     }
 
+    fn caminho_cache_guia() -> PathBuf {
+        Self::pasta_dados().join("guide.dat")
+    }
+
+    fn preparar_resultado_guia(mut guia: epg::Guia) -> Result<ResultadoGuiaImportacao, String> {
+        guia.reconstruir_indices();
+        let cache = CacheGuia {
+            versao: VERSAO_CACHE_GUIA,
+            guia: guia.clone(),
+        };
+        let aviso_persistencia = match serde_json::to_string(&cache) {
+            Ok(texto) if texto.len() as u64 <= LIMITE_CACHE_GUIA_BYTES => {
+                gravar_estado_protegido(&Self::caminho_cache_guia(), &texto).err()
+            }
+            Ok(_) => Some("a grade excede o limite de 128 MB para cache local".into()),
+            Err(_) => Some("não foi possível serializar a grade XMLTV".into()),
+        };
+        Ok(ResultadoGuiaImportacao { guia, aviso_persistencia })
+    }
+
+    fn iniciar_restauracao_guia(&mut self) {
+        let caminho = Self::caminho_cache_guia();
+        if !caminho.exists() {
+            return;
+        }
+
+        let (enviar, receber) = mpsc::channel();
+        let iniciado = thread::Builder::new()
+            .name("xenatv-epg-cache".into())
+            .spawn(move || {
+                let resultado = (|| {
+                    let tamanho = std::fs::metadata(&caminho)
+                        .map_err(|erro| format!("Não foi possível verificar o cache XMLTV: {erro}"))?
+                        .len();
+                    if tamanho > LIMITE_CACHE_GUIA_BYTES {
+                        return Err("O cache XMLTV ultrapassa o limite seguro de 128 MB.".into());
+                    }
+                    let texto = ler_arquivo_estado(&caminho)?;
+                    let cache: CacheGuia = serde_json::from_str(&texto)
+                        .map_err(|_| "O cache XMLTV protegido está inválido.".to_string())?;
+                    if cache.versao != VERSAO_CACHE_GUIA {
+                        return Err("O cache XMLTV pertence a uma versão incompatível.".into());
+                    }
+                    let mut guia = cache.guia;
+                    guia.reconstruir_indices();
+                    Ok(guia)
+                })();
+                let _ = enviar.send(resultado);
+            });
+
+        match iniciado {
+            Ok(_) => self.restauracao_epg_em_andamento = Some(receber),
+            Err(erro) => self.status = format!("Não foi possível iniciar a restauração XMLTV: {erro}"),
+        }
+    }
+
+    fn iniciar_importacao_epg(
+        &mut self,
+        trabalho: impl FnOnce() -> Result<ResultadoGuiaImportacao, String> + Send + 'static,
+    ) {
+        if self.importacao_epg_em_andamento.is_some() || self.restauracao_epg_em_andamento.is_some() {
+            self.status = "Aguarde a operação atual do guia XMLTV terminar.".into();
+            return;
+        }
+
+        let (enviar, receber) = mpsc::channel();
+        let iniciado = thread::Builder::new()
+            .name("xenatv-epg-import".into())
+            .spawn(move || {
+                let _ = enviar.send(trabalho());
+            });
+
+        match iniciado {
+            Ok(_) => {
+                self.importacao_epg_em_andamento = Some(receber);
+                self.status = "Importando e analisando a grade XMLTV em segundo plano…".into();
+            }
+            Err(erro) => self.status = format!("Não foi possível iniciar a importação XMLTV: {erro}"),
+        }
+    }
+
+    fn importar_epg_url(&mut self) {
+        let endereco = self.url_epg.trim().to_string();
+        if endereco.is_empty() {
+            self.status = "Informe o endereço HTTP/HTTPS do XMLTV.".into();
+            return;
+        }
+        if self.importacao_epg_em_andamento.is_some() || self.restauracao_epg_em_andamento.is_some() {
+            self.status = "Já existe uma operação XMLTV em andamento.".into();
+            return;
+        }
+
+        self.url_epg.clear();
+        self.iniciar_importacao_epg(move || {
+            let guia = epg::baixar_xmltv(&endereco)?;
+            Self::preparar_resultado_guia(guia)
+        });
+    }
+
+    fn escolher_epg_local(&mut self) {
+        if self.importacao_epg_em_andamento.is_some() || self.restauracao_epg_em_andamento.is_some() {
+            self.status = "Já existe uma operação XMLTV em andamento.".into();
+            return;
+        }
+        if let Some(caminho) = rfd::FileDialog::new()
+            .add_filter("Guia XMLTV", &["xml", "xmltv"])
+            .pick_file()
+        {
+            self.iniciar_importacao_epg(move || {
+                let tamanho = std::fs::metadata(&caminho)
+                    .map_err(|erro| format!("Não foi possível verificar o arquivo XMLTV: {erro}"))?
+                    .len();
+                if tamanho > LIMITE_CACHE_GUIA_BYTES {
+                    return Err("O arquivo XMLTV ultrapassa o limite de 128 MB.".into());
+                }
+                let xml = std::fs::read_to_string(&caminho)
+                    .map_err(|erro| format!("Não foi possível ler o arquivo XMLTV: {erro}"))?;
+                let guia = epg::parsear_xmltv(&xml)?;
+                Self::preparar_resultado_guia(guia)
+            });
+        }
+    }
+
+    fn verificar_importacao_epg(&mut self, ctx: &egui::Context) {
+        let restauracao = match self.restauracao_epg_em_andamento.as_ref() {
+            Some(rx) => match rx.try_recv() {
+                Ok(resultado) => Some(resultado),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err("A restauração XMLTV foi interrompida.".into())),
+            },
+            None => None,
+        };
+        if let Some(resultado) = restauracao {
+            self.restauracao_epg_em_andamento = None;
+            match resultado {
+                Ok(guia) => {
+                    let canais = guia.canais.len();
+                    let programas = guia.quantidade_programas();
+                    self.guia = guia;
+                    if self.catalogo.canais.is_empty() {
+                        self.status = format!("Guia XMLTV restaurado: {canais} canais · {programas} programas.");
+                    }
+                }
+                Err(erro) => self.status = erro,
+            }
+        }
+
+        let importacao = match self.importacao_epg_em_andamento.as_ref() {
+            Some(rx) => match rx.try_recv() {
+                Ok(resultado) => Some(resultado),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err("A tarefa de importação XMLTV foi interrompida.".into())),
+            },
+            None => None,
+        };
+        if let Some(resultado) = importacao {
+            self.importacao_epg_em_andamento = None;
+            match resultado {
+                Ok(resultado) => {
+                    let canais = resultado.guia.canais.len();
+                    let programas = resultado.guia.quantidade_programas();
+                    self.guia = resultado.guia;
+                    self.status = match resultado.aviso_persistencia {
+                        Some(aviso) => format!("Guia XMLTV carregado: {canais} canais · {programas} programas. Cache não salvo: {aviso}."),
+                        None => format!("Guia XMLTV carregado e salvo com proteção local: {canais} canais · {programas} programas."),
+                    };
+                }
+                Err(erro) => self.status = erro,
+            }
+        }
+        if self.importacao_epg_em_andamento.is_some() || self.restauracao_epg_em_andamento.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(120));
+        }
+    }
+
     fn iniciar_importacao(&mut self, trabalho: impl FnOnce() -> Result<ResultadoImportacao, String> + Send + 'static) {
         if self.restauracao_catalogo_em_andamento.is_some() {
             self.status = "Aguarde a restauração do catálogo salvo antes de importar outra lista.".into();
@@ -625,6 +824,8 @@ impl XenaTv {
     }
 
     fn verificar_importacao(&mut self, ctx: &egui::Context) {
+        self.verificar_importacao_epg(ctx);
+
         let resultado = match self.importacao_em_andamento.as_ref() {
             Some(recebedor) => match recebedor.try_recv() {
                 Ok(resultado) => Some(resultado),
@@ -667,7 +868,9 @@ impl XenaTv {
             }
         }
 
-        if self.importacao_em_andamento.is_some() || self.restauracao_catalogo_em_andamento.is_some() {
+        if self.importacao_em_andamento.is_some() || self.restauracao_catalogo_em_andamento.is_some()
+            || self.importacao_epg_em_andamento.is_some() || self.restauracao_epg_em_andamento.is_some()
+        {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
     }
@@ -871,6 +1074,33 @@ impl XenaTv {
                         }
                     });
                 });
+                ui.collapsing("▤ Guia de programação XMLTV (EPG)", |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.url_epg)
+                        .hint_text("https://servidor.exemplo/guia.xml")
+                        .desired_width(f32::INFINITY));
+                    ui.horizontal(|ui| {
+                        let ocupado = self.importacao_epg_em_andamento.is_some() || self.restauracao_epg_em_andamento.is_some();
+                        if ui.add_enabled(!ocupado && !self.url_epg.trim().is_empty(), egui::Button::new("⇩ Baixar XMLTV")).clicked() {
+                            self.importar_epg_url();
+                        }
+                        if ui.add_enabled(!ocupado, egui::Button::new("Abrir XML local")).clicked() {
+                            self.escolher_epg_local();
+                        }
+                        if ocupado {
+                            ui.spinner();
+                        }
+                    });
+                    if !self.guia.programas.is_empty() {
+                        ui.label(RichText::new(format!(
+                            "Grade carregada: {} canais · {} programas.",
+                            self.guia.canais.len(),
+                            self.guia.quantidade_programas()
+                        )).size(11.0).color(Color32::from_rgb(174,169,190)));
+                    } else {
+                        ui.label(RichText::new("Importe um XMLTV para exibir o programa atual e o próximo.").size(11.0).color(Color32::from_rgb(174,169,190)));
+                    }
+                    ui.label(RichText::new("A grade é processada em segundo plano e armazenada localmente com proteção do Windows.").size(10.0).color(Color32::from_rgb(150,145,170)));
+                });
                 ui.collapsing("✦ Conectar fonte Xtream Codes", |ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.xtream_servidor)
                         .hint_text("https://servidor:porta")
@@ -980,7 +1210,7 @@ impl XenaTv {
                         self.rolagem_pendente = false;
                         self.selecionado.and_then(|selecionado|
                             encontrados.iter().position(|&indice| indice == selecionado)
-                        ).map(|posicao| (posicao as f32 * 64.0 - altura_livre * 0.5).max(0.0))
+                        ).map(|posicao| (posicao as f32 * ALTURA_LINHA_CANAL - altura_livre * 0.5).max(0.0))
                     } else {
                         None
                     };
@@ -988,7 +1218,7 @@ impl XenaTv {
                     if let Some(offset) = rolar_para_selecao {
                         lista = lista.vertical_scroll_offset(offset);
                     }
-                    lista.show_rows(ui, 64.0, encontrados.len(), |ui, range| {
+                    lista.show_rows(ui, ALTURA_LINHA_CANAL, encontrados.len(), |ui, range| {
                         for pos in range {
                             let indice = encontrados[pos];
                             let canal = &self.catalogo.canais[indice];
@@ -996,6 +1226,19 @@ impl XenaTv {
                             let grupo = canal.grupo.clone();
                             let url = canal.url.clone();
                             let logo = canal.logo.clone();
+                            let tvg_id = canal.tvg_id.clone();
+                            let tipo = canal.tipo;
+                            let programa = if tipo == catalogo::TipoConteudo::Canal && !self.guia.programas.is_empty() {
+                                let agora = SystemTime::now().duration_since(UNIX_EPOCH)
+                                    .unwrap_or_default().as_secs() as i64;
+                                self.guia.atual_e_proximo(tvg_id.as_deref(), &nome, agora)
+                                    .map(|(atual, proximo)| match proximo {
+                                        Some(proximo) => format!("AGORA: {}  ·  A SEGUIR: {}", atual.titulo, proximo.titulo),
+                                        None => format!("AGORA: {}", atual.titulo),
+                                    })
+                            } else {
+                                None
+                            };
                             let favorito = self.favoritos.contains(&url);
                             let selecionado = self.selecionado == Some(indice);
 
@@ -1025,7 +1268,14 @@ impl XenaTv {
                                                 });
                                             });
                                         }
-                                        if ui.selectable_label(selecionado, RichText::new(format!("{nome}")).strong().color(Color32::WHITE)).clicked() {
+                                        let clicou = ui.vertical(|ui| {
+                                            let resposta = ui.selectable_label(selecionado, RichText::new(&nome).strong().color(Color32::WHITE));
+                                            if let Some(programa) = programa.as_deref() {
+                                                ui.label(RichText::new(programa).size(10.0).color(Color32::from_rgb(174,169,190)));
+                                            }
+                                            resposta.clicked()
+                                        }).inner;
+                                        if clicou {
                                             self.registrar_recente(indice);
                                         }
                                         ui.label(RichText::new(grupo).size(11.0).color(Color32::from_rgb(174,169,190)));
