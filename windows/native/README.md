@@ -1,27 +1,30 @@
 # XenaTV Windows Native — experimental foundation
 
-This is an isolated native Windows UI prototype based on the SaimoWin architecture (Rust + egui/eframe), not a replacement for the existing Windows app yet.
+This is an isolated native Windows prototype based on the SaimoWin architecture (Rust + egui/eframe), not a replacement for the existing Windows app yet.
 
 ## Implemented in this milestone
-- Native GPU-rendered shell with the requested XenaTV navigation: Buscar, Início, Ao Vivo, Eventos, Filmes e Séries, Favoritos, Jogos, Configurações.
-- Fullscreen TV composition with a dark glass overlay panel.
+- Native fullscreen XenaTV shell with the requested navigation: Buscar, Início, Ao Vivo, Eventos, Filmes e Séries, Favoritos, Jogos and Configurações.
+- Transparent, always-on-top glass overlay designed to sit above the mpv video window.
 - M3U/M3U8 file picker and command-line import for local lists.
-- Parser preserves every entry and original group, duplicate names, channels without a group, quoted metadata with spaces, commas in display names, and EXTGRP fallback.
-- Original source folders remain available alongside the XenaTV category shortcuts.
-- Folder counts are derived from imported entries; search covers channel names and source groups.
-- Virtualized channel rows; selecting a row updates the selected channel and recent list.
-- Favorites and up to 40 recently selected channel URLs are persisted under %LOCALAPPDATA%\XenaTV\WindowsNative.
+- Parser preserves every entry and original group, duplicate names, channels without a group, quoted metadata with spaces, commas in display names and EXTGRP fallback.
+- Original source folders remain available alongside XenaTV category shortcuts.
+- Real folder counts, search across channel names/source groups and virtualized channel rows.
+- Channel selection starts or reuses mpv and sends loadfile through mpv JSON IPC over a Windows named pipe.
+- Pause/resume, stop and volume commands are connected to mpv.
+- Favorites and up to 40 recently selected channel URLs persist under %LOCALAPPDATA%\XenaTV\WindowsNative.
 - Keyboard shortcuts: F11 fullscreen, L/G show or hide the guide, S favorite selected channel.
-- No fabricated channels, counts, EPG or playback.
 
-## Not yet implemented
-The actual video playback backend (mpv), network/Xtream source management, EPG, playback history/resume, artwork/logo loading, and migration of existing XenaTV data are still pending. Channel selection currently records the selection; it does not claim to start playback.
+## mpv requirement
+The native prototype does not bundle mpv. It searches for mpv.exe beside the app, in an mpv subfolder, in common install folders and on PATH. You can explicitly configure the executable with the XENATV_MPV_PATH environment variable. Install a Windows build of mpv before testing playback.
+
+The mpv process opens a borderless fullscreen video window; XenaTV's transparent always-on-top window renders the controls above it. The process/IPC wiring is implemented, but visual stacking, stream compatibility, audio and playback behavior still require manual testing on a real Windows machine. No runtime playback test has been claimed.
 
 ## Build and test
 Install Rust stable and run:
 ```powershell
 cargo test
+cargo check
 cargo run -- path\to\channels.m3u
 ```
 
-The upstream SaimoWin source is MIT-licensed, but its Cargo manifest references a missing sibling path dependency ../SaimoTorrent and a vendor patch in that repository. We are not importing the upstream application wholesale or claiming it builds as-is. The native shell starts with an auditable subset; mpv integration and dependency/license review are separate milestones.
+The upstream SaimoWin source is MIT-licensed, but its Cargo manifest references a missing sibling path dependency ../SaimoTorrent and a vendor patch in that repository. We are not importing the upstream application wholesale or claiming it builds as-is. This prototype uses an auditable subset; packaging and license review are separate milestones.
