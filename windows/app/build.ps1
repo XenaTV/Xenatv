@@ -54,6 +54,7 @@ Copy-Item -LiteralPath (Join-Path $appRoot 'assets\xenatv-mark.png') -Destinatio
 & $exe --self-test
 if ($LASTEXITCODE -ne 0) { throw "SELFTEST falhou com código $LASTEXITCODE; nenhum pacote será distribuído." }
 
+try {
 $portableName = 'XenaTV-Windows-0.1-portable.zip'
 New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
 $portable = Join-Path $appRoot $portableName
@@ -93,4 +94,14 @@ foreach ($artifact in $artifacts) {
     $file = Get-Item -LiteralPath $artifact
     $hash = Get-FileHash -LiteralPath $artifact -Algorithm SHA256
     Write-Output ("{0} | {1} bytes | SHA256 {2}" -f $file.Name, $file.Length, $hash.Hash)
+}
+}
+catch {
+    # Never leave a failed or partially validated package looking distributable.
+    foreach ($path in $generated) {
+        if (Test-Path -LiteralPath $path) {
+            Remove-Item -LiteralPath $path -Recurse -Force
+        }
+    }
+    throw
 }

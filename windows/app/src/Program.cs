@@ -2502,7 +2502,7 @@ namespace XenaTV.Windows
                     "troca de seção limpa categoria que não existe na nova área", ref failures);
                 Check(CatalogView.ResolveCategory(new[] { "AÇÃO", "Drama" }, "Ação") == "AÇÃO",
                     "troca de seção preserva a categoria usando o nome canônico", ref failures);
-                Check(CatalogView.ResolveCategory(new[] { "Ação", "Drama" }, "drama") == "drama",
+                Check(CatalogView.ResolveCategory(new[] { "Ação", "Drama" }, "drama") == "Drama",
                     "troca de seção conserva categoria válida sem diferenciar maiúsculas", ref failures);
                 bool cancellationObserved = false;
                 using (CancellationTokenSource cancelled = new CancellationTokenSource())
