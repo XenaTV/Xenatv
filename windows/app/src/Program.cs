@@ -1189,6 +1189,11 @@ namespace XenaTV.Windows
 
         public static bool Available { get { return _player != IntPtr.Zero; } }
 
+        public static void SetVideoOutput(IntPtr hwnd)
+        {
+            if (_player != IntPtr.Zero && hwnd != IntPtr.Zero) libvlc_media_player_set_hwnd(_player, hwnd);
+        }
+
         public static void Initialize(IntPtr hwnd)
         {
             if (_player != IntPtr.Zero) { libvlc_media_player_set_hwnd(_player, hwnd); return; }
@@ -1332,7 +1337,7 @@ namespace XenaTV.Windows
         private readonly Dictionary<string, Image> _artwork = new Dictionary<string, Image>(StringComparer.Ordinal);
         private readonly HashSet<string> _artworkPending = new HashSet<string>(StringComparer.Ordinal);
         private readonly object _artworkGate = new object();
-        private readonly SemaphoreSlim _artworkSlots = new SemaphoreSlim(4, 4);
+        private readonly SemaphoreSlim _artworkSlots = new SemaphoreSlim(2, 2);
         private int _selectedIndex = -1;
         private int _hoverIndex = -1;
         public event Action<CatalogItem> ItemActivated;
@@ -1559,8 +1564,21 @@ namespace XenaTV.Windows
                             using (Image decoded = Image.FromStream(output))
                             {
                                 if (decoded.Width <= 0 || decoded.Height <= 0 ||
-                                    decoded.Width > 6000 || decoded.Height > 6000) return;
-                                loaded = new Bitmap(decoded);
+                                    decoded.Width > 5000 || decoded.Height > 5000 ||
+                                    (long)decoded.Width * decoded.Height > 8000000L) return;
+                                double scale = Math.Min(1.0, Math.Min(420.0 / decoded.Width, 560.0 / decoded.Height));
+                                int width = Math.Max(1, (int)Math.Round(decoded.Width * scale));
+                                int height = Math.Max(1, (int)Math.Round(decoded.Height * scale));
+                                Bitmap thumbnail = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
+                                using (Graphics canvas = Graphics.FromImage(thumbnail))
+                                {
+                                    canvas.CompositingMode = CompositingMode.SourceCopy;
+                                    canvas.CompositingQuality = CompositingQuality.HighSpeed;
+                                    canvas.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                                    canvas.SmoothingMode = SmoothingMode.None;
+                                    canvas.DrawImage(decoded, new Rectangle(0, 0, width, height));
+                                }
+                                loaded = thumbnail;
                             }
                         }
                     }
@@ -1571,7 +1589,7 @@ namespace XenaTV.Windows
                     lock (_artworkGate)
                     {
                         _artworkPending.Remove(url);
-                        if (loaded != null && !IsDisposed && _artwork.Count < 80) _artwork[url] = loaded;
+                        if (loaded != null && !IsDisposed && _artwork.Count < 48) _artwork[url] = loaded;
                         else if (loaded != null) loaded.Dispose();
                     }
                     if (slotAcquired) _artworkSlots.Release();
@@ -1751,6 +1769,9 @@ namespace XenaTV.Windows
         private readonly Label _playerStatus = new Label();
         private readonly Panel _video = new Panel();
         private Button _playPauseButton;
+        private Button _fullScreenButton;
+        private Form _fullScreenForm;
+        private Panel _fullScreenVideo;
         private readonly Timer _filterTimer = new Timer();
         private readonly Timer _playerTimer = new Timer();
         private readonly List<Button> _importButtons = new List<Button>();
@@ -1901,7 +1922,9 @@ namespace XenaTV.Windows
             };
             _playerStatus.AutoSize = false; _playerStatus.Width = 450; _playerStatus.Height = 31; _playerStatus.TextAlign = ContentAlignment.MiddleLeft; _playerStatus.ForeColor = Color.FromArgb(183, 174, 198);
             controls.SizeChanged += delegate { _playerStatus.Width = Math.Max(120, controls.ClientSize.Width - 260); };
-            controls.Controls.Add(_playPauseButton); controls.Controls.Add(stop); controls.Controls.Add(_playerStatus);
+            _fullScreenButton = StyledButton("TELA CHEIA", false); _fullScreenButton.Width = 112;
+            _fullScreenButton.Click += delegate { ToggleFullScreen(); };
+            controls.Controls.Add(_playPauseButton); controls.Controls.Add(stop); controls.Controls.Add(_fullScreenButton); controls.Controls.Add(_playerStatus);
             player.Controls.Add(controls, 0, 1);
             _status.Dock = DockStyle.Fill; _status.ForeColor = Color.FromArgb(151, 143, 167);
             player.Controls.Add(_status, 0, 2);
@@ -1912,6 +1935,7 @@ namespace XenaTV.Windows
             };
             Shown += async delegate { await LoadStateAsync(); };
             FormClosing += delegate {
+                CloseFullScreen(false);
                 _closing = true;
                 _filterTimer.Stop(); _playerTimer.Stop();
                 _catalogRefreshVersion++;
@@ -1920,6 +1944,52 @@ namespace XenaTV.Windows
                 CancelEpisodeLoad();
                 LibVlcPlayer.Dispose();
             };
+        }
+
+        private void ToggleFullScreen()
+        {
+            if (_fullScreenForm != null && !_fullScreenForm.IsDisposed) { CloseFullScreen(true); return; }
+            if (!LibVlcPlayer.Available) { _playerStatus.Text = "Inicie uma reprodução antes de abrir a tela cheia."; return; }
+            Form screen = new Form {
+                Text = "XenaTV · Reprodução", FormBorderStyle = FormBorderStyle.None,
+                StartPosition = FormStartPosition.Manual, Bounds = Screen.FromControl(this).Bounds,
+                BackColor = Color.Black, KeyPreview = true, ShowInTaskbar = false
+            };
+            Panel surface = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black, TabStop = true };
+            screen.Controls.Add(surface);
+            _fullScreenForm = screen;
+            _fullScreenVideo = surface;
+            screen.KeyDown += delegate(object sender, KeyEventArgs e) {
+                if (e.KeyCode == Keys.Escape || e.KeyCode == Keys.F11) { e.Handled = true; CloseFullScreen(true); }
+                else if (e.KeyCode == Keys.Space) { LibVlcPlayer.Pause(); e.Handled = true; }
+            };
+            surface.DoubleClick += delegate { CloseFullScreen(true); };
+            screen.FormClosed += delegate {
+                if (Object.ReferenceEquals(_fullScreenForm, screen))
+                {
+                    _fullScreenForm = null;
+                    _fullScreenVideo = null;
+                    if (!IsDisposed && _video.IsHandleCreated) LibVlcPlayer.SetVideoOutput(_video.Handle);
+                    if (_fullScreenButton != null && !_fullScreenButton.IsDisposed) _fullScreenButton.Text = "TELA CHEIA";
+                }
+            };
+            screen.Show(this);
+            surface.CreateControl();
+            LibVlcPlayer.SetVideoOutput(surface.Handle);
+            surface.Focus();
+            _fullScreenButton.Text = "SAIR TELA CHEIA";
+        }
+
+        private void CloseFullScreen(bool restoreFocus)
+        {
+            Form screen = _fullScreenForm;
+            if (screen == null || screen.IsDisposed) return;
+            if (_video.IsHandleCreated) LibVlcPlayer.SetVideoOutput(_video.Handle);
+            _fullScreenForm = null;
+            _fullScreenVideo = null;
+            screen.Close();
+            if (_fullScreenButton != null && !_fullScreenButton.IsDisposed) _fullScreenButton.Text = "TELA CHEIA";
+            if (restoreFocus && !IsDisposed) Activate();
         }
 
         private async Task LoadStateAsync()
