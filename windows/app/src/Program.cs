@@ -3753,6 +3753,50 @@ namespace XenaTV.Windows
             }
         }
 
+        private void ApplySectionLayout()
+        {
+            bool liveGuide = String.Equals(_section, "Live", StringComparison.Ordinal);
+            bool home = String.Equals(_section, "Home", StringComparison.Ordinal);
+            bool catalog = !liveGuide && !home;
+
+            if (_heroPanel != null) _heroPanel.Visible = catalog;
+            if (_contentLayout != null && _contentLayout.RowStyles.Count > 1)
+                _contentLayout.RowStyles[1].Height = (liveGuide || home) ? 0F : 140F;
+
+            if (_homeHost != null) _homeHost.Visible = home;
+            if (_grid != null) _grid.Visible = catalog;
+            if (_category != null) _category.Visible = catalog;
+
+            if (liveGuide && _guideHost != null)
+            {
+                if (!Object.ReferenceEquals(_playerLayout.Parent, _guideHost))
+                    _guideHost.Controls.Add(_playerLayout);
+                _playerLayout.Dock = DockStyle.Fill;
+                _playerLayout.Visible = true;
+            }
+            else if (_contentLayout != null && _playerLayout != null)
+            {
+                if (!Object.ReferenceEquals(_playerLayout.Parent, _contentLayout))
+                    _contentLayout.Controls.Add(_playerLayout, 0, 3);
+                _contentLayout.SetRowSpan(_playerLayout, 1);
+                _playerLayout.Visible = !home;
+            }
+
+            if (liveGuide)
+            {
+                _guideHost.Visible = true;
+                SetLiveImmersiveMode(true);
+                if (_guideHost != null) _guideHost.BringToFront();
+            }
+            else
+            {
+                SetLiveImmersiveMode(false);
+                if (_guideHost != null) _guideHost.Visible = false;
+                if (home && _homeHost != null) _homeHost.BringToFront();
+                else if (catalog && _grid != null) _grid.BringToFront();
+            }
+        }
+
         private void RefreshSmartGuide()
         {
             if (_section != "Live" || _guideChannels == null || _state == null || _closing) return;
