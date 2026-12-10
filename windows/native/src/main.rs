@@ -25,6 +25,7 @@ use std::{
 
 const VERSAO_CACHE_CATALOGO: u8 = 1;
 const LIMITE_CACHE_CATALOGO_BYTES: usize = 128 * 1024 * 1024;
+const LIMITE_IMPORTACAO_LISTAS_BYTES: u64 = 128 * 1024 * 1024;
 const VERSAO_CACHE_GUIA: u8 = 1;
 const LIMITE_CACHE_GUIA_BYTES: u64 = 128 * 1024 * 1024;
 const ALTURA_LINHA_CANAL: f32 = 78.0;
@@ -267,6 +268,11 @@ fn gravar_estado_protegido(path: &std::path::Path, texto: &str) -> Result<(), St
         let _ = (path, texto);
         Err("A proteção de estado está disponível somente no Windows.".into())
     }
+}
+
+fn acumular_tamanho_importacao(atual: u64, novo: u64) -> Option<u64> {
+    let total = atual.checked_add(novo)?;
+    (total <= LIMITE_IMPORTACAO_LISTAS_BYTES).then_some(total)
 }
 
 fn interpretar_volume_configurado(texto: &str) -> Option<u8> {
@@ -798,10 +804,24 @@ impl XenaTv {
         let catalogo_base = self.catalogo.clone();
         self.iniciar_importacao(move || {
             let quantidade = paths.len();
+            let mut tamanho_total = 0u64;
             let mut conteudos = Vec::with_capacity(quantidade);
             for path in paths {
+                let tamanho = std::fs::metadata(&path)
+                    .map_err(|erro| format!("Não foi possível verificar uma das listas: {erro}"))?
+                    .len();
+                tamanho_total = acumular_tamanho_importacao(tamanho_total, tamanho)
+                    .ok_or_else(|| "O conjunto de listas selecionado ultrapassa o limite de segurança de 128 MB. Importe em lotes menores.".to_string())?;
+
                 let conteudo = std::fs::read_to_string(&path)
                     .map_err(|erro| format!("Não foi possível abrir uma das listas: {erro}"))?;
+                // Confere novamente o tamanho efetivamente lido para tratar alterações concorrentes do arquivo.
+                let tamanho_lido = conteudo.len() as u64;
+                if tamanho_lido > tamanho {
+                    tamanho_total = tamanho_total.saturating_sub(tamanho);
+                    tamanho_total = acumular_tamanho_importacao(tamanho_total, tamanho_lido)
+                        .ok_or_else(|| "O conjunto de listas mudou durante a leitura e ultrapassou 128 MB.".to_string())?;
+                }
                 conteudos.push(conteudo);
             }
 
@@ -1985,6 +2005,19 @@ mod catalog_cache_tests {
     #[test]
     fn cache_rejeita_conteudo_corrompido() {
         assert!(desserializar_cache_catalogo("isto não é json").is_err());
+    }
+}
+
+#[cfg(test)]
+mod import_size_tests {
+    use super::{acumular_tamanho_importacao, LIMITE_IMPORTACAO_LISTAS_BYTES};
+
+    #[test]
+    fn aceita_lotes_ate_o_limite_e_rejeita_excesso_ou_overflow() {
+        assert_eq!(acumular_tamanho_importacao(40, 60), Some(100));
+        assert_eq!(acumular_tamanho_importacao(LIMITE_IMPORTACAO_LISTAS_BYTES - 1, 1), Some(LIMITE_IMPORTACAO_LISTAS_BYTES));
+        assert_eq!(acumular_tamanho_importacao(LIMITE_IMPORTACAO_LISTAS_BYTES, 1), None);
+        assert_eq!(acumular_tamanho_importacao(u64::MAX, 1), None);
     }
 }
 
