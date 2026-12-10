@@ -5,6 +5,7 @@ mod fontes;
 mod mpv;
 
 use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Stroke, Vec2};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     path::PathBuf,
@@ -13,7 +14,45 @@ use std::{
     time::Duration,
 };
 
-type ResultadoImportacao = (catalogo::Catalogo, Vec<(String, usize)>, usize, String);
+const VERSAO_CACHE_CATALOGO: u8 = 1;
+const LIMITE_CACHE_CATALOGO_BYTES: usize = 128 * 1024 * 1024;
+
+#[derive(Serialize, Deserialize)]
+struct CacheCatalogo {
+    versao: u8,
+    canais: Vec<catalogo::Canal>,
+}
+
+struct ResultadoImportacao {
+    catalogo: catalogo::Catalogo,
+    pastas: Vec<(String, usize)>,
+    quantidade_nova: usize,
+    nome: String,
+    aviso_persistencia: Option<String>,
+}
+
+struct ResultadoRestauracao {
+    catalogo: catalogo::Catalogo,
+    pastas: Vec<(String, usize)>,
+}
+
+fn serializar_cache_catalogo(catalogo: &catalogo::Catalogo) -> Result<String, String> {
+    let cache = CacheCatalogo {
+        versao: VERSAO_CACHE_CATALOGO,
+        canais: catalogo.canais.as_ref().clone(),
+    };
+    serde_json::to_string(&cache)
+        .map_err(|_| "Não foi possível preparar o catálogo para o cache protegido.".into())
+}
+
+fn desserializar_cache_catalogo(texto: &str) -> Result<catalogo::Catalogo, String> {
+    let cache: CacheCatalogo = serde_json::from_str(texto)
+        .map_err(|_| "O cache protegido do catálogo está inválido.".to_string())?;
+    if cache.versao != VERSAO_CACHE_CATALOGO {
+        return Err("O cache do catálogo pertence a uma versão incompatível.".into());
+    }
+    Ok(catalogo::Catalogo::from_canais(cache.canais))
+}
 
 const ESTADO_MAGIC: &[u8] = b"XENATV-DPAPI-1\0";
 
@@ -136,6 +175,7 @@ struct XenaTv {
     xtream_usuario: String,
     xtream_senha: String,
     importacao_em_andamento: Option<Receiver<Result<ResultadoImportacao, String>>>,
+    restauracao_catalogo_em_andamento: Option<Receiver<Result<ResultadoRestauracao, String>>>,
     player: mpv::MpvPlayer,
     volume: f32,
     pausado: bool,
@@ -169,6 +209,7 @@ impl Default for XenaTv {
             xtream_usuario: String::new(),
             xtream_senha: String::new(),
             importacao_em_andamento: None,
+            restauracao_catalogo_em_andamento: None,
             player: mpv::MpvPlayer::default(),
             volume: 85.0,
             pausado: false,
@@ -197,6 +238,64 @@ impl XenaTv {
 
     fn caminho_config_volume() -> PathBuf {
         Self::pasta_dados().join("volume.txt")
+    }
+
+    fn caminho_catalogo_cache() -> PathBuf {
+        Self::pasta_dados().join("catalogo.dat")
+    }
+
+    fn salvar_catalogo_cache(catalogo: &catalogo::Catalogo) -> Option<String> {
+        let texto = match serializar_cache_catalogo(catalogo) {
+            Ok(texto) => texto,
+            Err(erro) => return Some(erro),
+        };
+        if texto.len() > LIMITE_CACHE_CATALOGO_BYTES {
+            return Some("Catálogo carregado, mas não salvo: o cache ultrapassou 128 MB.".into());
+        }
+        gravar_estado_protegido(&Self::caminho_catalogo_cache(), &texto).err()
+    }
+
+    fn montar_resultado_importacao(
+        catalogo_base: &catalogo::Catalogo,
+        texto: &str,
+        nome: String,
+    ) -> Result<ResultadoImportacao, String> {
+        let nova = catalogo::Catalogo::from_m3u(texto);
+        let quantidade_nova = nova.canais.len();
+        let combinado = catalogo_base.combinado_com(&nova);
+        let pastas = combinado.pastas();
+        let aviso_persistencia = Self::salvar_catalogo_cache(&combinado);
+        Ok(ResultadoImportacao {
+            catalogo: combinado,
+            pastas,
+            quantidade_nova,
+            nome,
+            aviso_persistencia,
+        })
+    }
+
+    fn iniciar_restauracao_catalogo(&mut self) {
+        let caminho = Self::caminho_catalogo_cache();
+        let backup = caminho.with_extension("bak");
+        if !caminho.exists() && !backup.exists() {
+            return;
+        }
+
+        let (enviar, receber) = mpsc::channel();
+        thread::spawn(move || {
+            let (texto, falha) = ler_estado_protegido(&caminho);
+            let resultado = match texto {
+                Some(texto) => desserializar_cache_catalogo(&texto).map(|catalogo| {
+                    let pastas = catalogo.pastas();
+                    ResultadoRestauracao { catalogo, pastas }
+                }),
+                None if falha => Err("Não foi possível restaurar o catálogo protegido; os dados anteriores foram preservados.".into()),
+                None => Err("O cache local do catálogo não está disponível.".into()),
+            };
+            let _ = enviar.send(resultado);
+        });
+        self.restauracao_catalogo_em_andamento = Some(receber);
+        self.status = "Restaurando catálogo salvo e protegido…".into();
     }
 
     fn carregar_config_volume(&mut self) {
@@ -306,22 +405,36 @@ impl XenaTv {
         }
     }
 
-    fn aplicar_lista(&mut self, catalogo: catalogo::Catalogo, pastas: Vec<(String, usize)>, quantidade_nova: usize, nome: String) {
-        self.catalogo = catalogo;
-        self.pastas_cache = Arc::new(pastas);
+    fn aplicar_lista(&mut self, resultado: ResultadoImportacao) {
+        self.catalogo = resultado.catalogo;
+        self.pastas_cache = Arc::new(resultado.pastas);
         self.versao_catalogo = self.versao_catalogo.wrapping_add(1);
-        self.arquivo_lista = Some(nome);
+        self.arquivo_lista = Some(resultado.nome);
         self.aba = "Ao Vivo".into();
         self.pasta = "Todos os canais".into();
         self.selecionado = None;
-        self.status = if quantidade_nova == 0 {
-            "A lista foi lida, mas não contém canais válidos.".into()
+        let mensagem = if resultado.quantidade_nova == 0 {
+            "A lista foi lida, mas não contém canais válidos.".to_string()
         } else {
-            format!("Lista adicionada: {quantidade_nova} itens novos · {} no catálogo · {} pastas.", self.catalogo.canais.len(), self.pastas_cache.len())
+            format!(
+                "Lista adicionada: {} itens novos · {} no catálogo · {} pastas.",
+                resultado.quantidade_nova,
+                self.catalogo.canais.len(),
+                self.pastas_cache.len()
+            )
+        };
+        self.status = match resultado.aviso_persistencia {
+            Some(aviso) => format!("{mensagem} · Cache não salvo: {aviso}"),
+            None if resultado.quantidade_nova > 0 => format!("{mensagem} · Cache local protegido atualizado."),
+            None => mensagem,
         };
     }
 
     fn iniciar_importacao(&mut self, trabalho: impl FnOnce() -> Result<ResultadoImportacao, String> + Send + 'static) {
+        if self.restauracao_catalogo_em_andamento.is_some() {
+            self.status = "Aguarde a restauração do catálogo salvo antes de importar outra lista.".into();
+            return;
+        }
         if self.importacao_em_andamento.is_some() {
             self.status = "Já existe uma importação em andamento.".into();
             return;
@@ -349,18 +462,22 @@ impl XenaTv {
                 conteudos.push(conteudo);
             }
 
-            // Leitura, parsing e contagem de pastas acontecem fora da thread da UI.
+            // Leitura, parsing, contagem e cache protegido acontecem fora da thread da UI.
             let texto = conteudos.join("\n");
-            let nova = catalogo::Catalogo::from_m3u(&texto);
-            let quantidade_nova = nova.canais.len();
-            let combinado = catalogo_base.combinado_com(&nova);
-            let pastas = combinado.pastas();
-            Ok((combinado, pastas, quantidade_nova, format!("{quantidade} lista(s) local(is)")))
+            XenaTv::montar_resultado_importacao(
+                &catalogo_base,
+                &texto,
+                format!("{quantidade} lista(s) local(is)"),
+            )
         });
     }
 
     fn importar_url(&mut self) {
         let endereco = self.url_fonte.trim().to_string();
+        if self.restauracao_catalogo_em_andamento.is_some() {
+            self.status = "Aguarde a restauração do catálogo salvo antes de importar outra lista.".into();
+            return;
+        }
         if endereco.is_empty() {
             self.status = "Informe o endereço HTTP/HTTPS da sua lista.".into();
             return;
@@ -369,11 +486,7 @@ impl XenaTv {
         let catalogo_base = self.catalogo.clone();
         self.iniciar_importacao(move || {
             let texto = fontes::baixar_lista_m3u(&endereco)?;
-            let nova = catalogo::Catalogo::from_m3u(&texto);
-            let quantidade_nova = nova.canais.len();
-            let combinado = catalogo_base.combinado_com(&nova);
-            let pastas = combinado.pastas();
-            Ok((combinado, pastas, quantidade_nova, "Lista remota".into()))
+            XenaTv::montar_resultado_importacao(&catalogo_base, &texto, "Lista remota".into())
         });
     }
 
@@ -382,6 +495,10 @@ impl XenaTv {
         let usuario = self.xtream_usuario.trim().to_string();
         let senha = self.xtream_senha.clone();
 
+        if self.restauracao_catalogo_em_andamento.is_some() {
+            self.status = "Aguarde a restauração do catálogo salvo antes de importar outra lista.".into();
+            return;
+        }
         if servidor.is_empty() || usuario.is_empty() || senha.is_empty() {
             self.status = "Preencha servidor, usuário e senha Xtream.".into();
             return;
@@ -392,11 +509,7 @@ impl XenaTv {
         let catalogo_base = self.catalogo.clone();
         self.iniciar_importacao(move || {
             let texto = fontes::baixar_lista_xtream(&servidor, &usuario, &senha)?;
-            let nova = catalogo::Catalogo::from_m3u(&texto);
-            let quantidade_nova = nova.canais.len();
-            let combinado = catalogo_base.combinado_com(&nova);
-            let pastas = combinado.pastas();
-            Ok((combinado, pastas, quantidade_nova, "Fonte Xtream".into()))
+            XenaTv::montar_resultado_importacao(&catalogo_base, &texto, "Fonte Xtream".into())
         });
     }
 
@@ -412,16 +525,47 @@ impl XenaTv {
         if let Some(resultado) = resultado {
             self.importacao_em_andamento = None;
             match resultado {
-                Ok((catalogo, pastas, quantidade_nova, nome)) => self.aplicar_lista(catalogo, pastas, quantidade_nova, nome),
+                Ok(resultado) => self.aplicar_lista(resultado),
                 Err(erro) => self.status = erro,
             }
         }
-        if self.importacao_em_andamento.is_some() {
+
+        let restauracao = match self.restauracao_catalogo_em_andamento.as_ref() {
+            Some(recebedor) => match recebedor.try_recv() {
+                Ok(resultado) => Some(resultado),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err("A restauração do catálogo foi interrompida.".into())),
+            },
+            None => None,
+        };
+        if let Some(restauracao) = restauracao {
+            self.restauracao_catalogo_em_andamento = None;
+            match restauracao {
+                Ok(resultado) => {
+                    self.catalogo = resultado.catalogo;
+                    self.pastas_cache = Arc::new(resultado.pastas);
+                    self.versao_catalogo = self.versao_catalogo.wrapping_add(1);
+                    self.arquivo_lista = Some("Catálogo salvo".into());
+                    self.status = format!(
+                        "Catálogo restaurado: {} itens · {} pastas.",
+                        self.catalogo.canais.len(),
+                        self.pastas_cache.len()
+                    );
+                }
+                Err(erro) => self.status = erro,
+            }
+        }
+
+        if self.importacao_em_andamento.is_some() || self.restauracao_catalogo_em_andamento.is_some() {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
     }
 
     fn escolher_lista(&mut self) {
+        if self.restauracao_catalogo_em_andamento.is_some() {
+            self.status = "Aguarde a restauração do catálogo salvo antes de importar outra lista.".into();
+            return;
+        }
         if self.importacao_em_andamento.is_some() {
             self.status = "Aguarde a importação atual terminar antes de adicionar outras listas.".into();
             return;
@@ -1106,6 +1250,9 @@ impl eframe::App for XenaTv {
 fn main() -> eframe::Result<()> {
     let mut app = XenaTv::default();
     app.abrir_lista_de_teste_local();
+    if app.importacao_em_andamento.is_none() {
+        app.iniciar_restauracao_catalogo();
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("XenaTV")
