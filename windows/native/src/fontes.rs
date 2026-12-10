@@ -99,7 +99,7 @@ pub fn montar_url_xtream(
     url.set_path("/get.php");
     url.set_query(None);
     url.query_pairs_mut()
-        .append_pair("username", usuario)
+        .append_pair("username", usuario.trim())
         .append_pair("password", senha)
         .append_pair("type", "m3u_plus")
         .append_pair("output", "ts");
@@ -139,9 +139,20 @@ mod tests {
     }
 
     #[test]
-    fn rejeita_servidor_xtream_com_esquema_nao_http() {
+    fn rejeita_servidor_xtream_com_esquema_nao_http_ou_credenciais_embutidas() {
         assert!(montar_url_xtream("ftp://iptv.example", "u", "p").is_err());
+        assert!(montar_url_xtream("https://usuario:senha@iptv.example", "u", "p").is_err());
         assert!(montar_url_xtream("https://iptv.example", "", "p").is_err());
+    }
+
+    #[test]
+    fn remove_caminho_e_query_do_servidor_antes_de_montar_endpoint_xtream() {
+        let url = montar_url_xtream("https://iptv.example/painel?old=value", " usuario ", " senha ").unwrap();
+        assert_eq!(url.path(), "/get.php");
+        let pares: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(pares.get("username").map(String::as_str), Some("usuario"));
+        assert_eq!(pares.get("password").map(String::as_str), Some(" senha "));
+        assert_eq!(pares.get("old"), None);
     }
 
     #[test]
