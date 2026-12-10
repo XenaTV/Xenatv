@@ -4897,6 +4897,16 @@ namespace XenaTV.Windows
                     !MainForm.NeedsResumeRestore(58000, 60000) &&
                     !MainForm.NeedsResumeRestore(20000, 12000),
                     "retomada distingue checkpoint distante de posição já restaurada", ref failures);
+                CatalogItem featureMovie = new CatalogItem { Id = "feature-movie", SourceId = "feature-source", Name = "Filme em destaque", Type = "Movie" };
+                CatalogItem featureEpisode = new CatalogItem { Id = "feature-episode", SourceId = "feature-source", Name = "Episódio recente", Type = "Episode" };
+                CatalogItem featureSeries = new CatalogItem { Id = "feature-series", SourceId = "feature-source", Name = "Pasta de série", Type = "Series" };
+                Dictionary<string, PlaybackProgressEntry> featureProgress = new Dictionary<string, PlaybackProgressEntry>(StringComparer.Ordinal);
+                featureProgress[ChannelGuideRules.Key(featureMovie)] = new PlaybackProgressEntry { UpdatedUtcTicks = 10 };
+                featureProgress[ChannelGuideRules.Key(featureEpisode)] = new PlaybackProgressEntry { UpdatedUtcTicks = 20 };
+                Check(MainForm.SelectFeaturedItem(new[] { featureMovie, featureEpisode, featureSeries }, null, featureProgress) == featureEpisode,
+                    "destaque da Home prioriza o título assistido mais recentemente", ref failures);
+                Check(MainForm.SelectFeaturedItem(new[] { featureMovie, featureEpisode, featureSeries }, featureMovie, featureProgress) == featureMovie,
+                    "destaque da Home prioriza o título que está em reprodução", ref failures);
                 AppState testState = new AppState();
                 testState.Sources.Add(new Source { Id = "fake", Name = "Fonte fictícia", Secret = "senha-falsa" });
                 testState.Items.AddRange(items);
