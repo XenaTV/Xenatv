@@ -2,7 +2,7 @@ name: XenaTV Windows Native CI
 
 concurrency:
   group: windows-native-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 on:
   pull_request:
