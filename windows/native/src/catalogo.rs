@@ -663,6 +663,15 @@ https://a.invalid/misto\n";
     }
 
     #[test]
+    fn reconstrui_indice_de_busca_ao_carregar_canais_persistidos() {
+        let original = Catalogo::from_m3u("#EXTM3U\n#EXTINF:-1 group-title=\"Filmes\",Coração\nhttps://a.invalid/coracao\n");
+        let mut canais = original.canais.as_ref().clone();
+        canais[0].texto_busca = "texto antigo".into();
+        let restaurado = Catalogo::from_canais(canais);
+        assert_eq!(restaurado.filtrar("Filmes", "coracao").len(), 1);
+    }
+
+    #[test]
     fn combina_catalogos_sem_alterar_origem_ou_descartar_duplicados() {
         let origem = Catalogo::from_m3u(
             "#EXTM3U\n#EXTINF:-1 group-title=\"Origem\",Canal\nhttps://a.invalid/1\n"
