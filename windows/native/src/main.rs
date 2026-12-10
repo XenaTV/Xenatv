@@ -369,6 +369,10 @@ impl eframe::App for XenaTv {
             }
         }
 
+        if let Some(erro) = self.player.take_error() {
+            self.status = format!("Falha na comunicação com o mpv: {erro}");
+        }
+
         let video_ativo = self.player.esta_ativo();
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
