@@ -8,7 +8,7 @@ pub struct Canal {
 
 #[derive(Clone, Debug, Default)]
 pub struct Catalogo {
-    pub canais: Vec<Canal>,
+    pub canais: std::sync::Arc<Vec<Canal>>,
 }
 
 const PASTAS_PADRAO: [&str; 12] = [
@@ -88,7 +88,15 @@ impl Catalogo {
             }
         }
 
-        Self { canais }
+        Self { canais: std::sync::Arc::new(canais) }
+    }
+
+    /// Cria um novo catálogo combinado sem alterar o catálogo de origem.
+    /// A clonagem integral do vetor deve ocorrer em uma thread de trabalho.
+    pub fn combinado_com(&self, novos: &Self) -> Self {
+        let mut canais = self.canais.as_ref().clone();
+        canais.extend(novos.canais.iter().cloned());
+        Self { canais: std::sync::Arc::new(canais) }
     }
 
     /// Pastas padrão do produto mais todas as categorias originais encontradas.
