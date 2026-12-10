@@ -3,7 +3,7 @@ use reqwest::blocking::Client;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     io::Read,
-    sync::mpsc::{self, Receiver, Sender, TryRecvError},
+    sync::mpsc::{self, Receiver, TryRecvError},
     time::{Duration, Instant},
 };
 
@@ -17,7 +17,7 @@ type Resultado = (String, Result<ColorImage, ()>);
 /// Busca logos somente quando uma linha virtualizada está visível. A rede e a
 /// decodificação acontecem em workers; a criação das texturas fica na thread UI.
 pub struct LogoCache {
-    pedidos: Sender<String>,
+    pedidos: crossbeam_channel::Sender<String>,
     resultados: Receiver<Resultado>,
     pendentes: HashSet<String>,
     falhas: HashMap<String, Instant>,
@@ -145,7 +145,11 @@ impl LogoCache {
 
 fn baixar_logo(cliente: &Client, endereco: &str) -> Result<ColorImage, ()> {
     let url = reqwest::Url::parse(endereco).map_err(|_| ())?;
-    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
         return Err(());
     }
 
