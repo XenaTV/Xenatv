@@ -2835,6 +2835,12 @@ namespace XenaTV.Windows
                     e.SuppressKeyPress = true;
                     LibVlcPlayer.Pause();
                 }
+                else if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Right)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    SeekBySeconds(e.KeyCode == Keys.Left ? -10 : 10);
+                }
             };
             screen.FormClosed += delegate {
                 if (Object.ReferenceEquals(_fullScreenForm, screen))
