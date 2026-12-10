@@ -159,6 +159,30 @@ impl MpvPlayer {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aceita_executavel_explicito_e_rejeita_arquivo_que_nao_e_exe() {
+        let raiz = std::env::temp_dir();
+        let exe = raiz.join(format!("xenatv-mpv-test-{}.EXE", std::process::id()));
+        let texto = raiz.join(format!("xenatv-mpv-test-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&exe);
+        let _ = std::fs::remove_file(&texto);
+        std::fs::write(&exe, b"test executable placeholder").unwrap();
+        std::fs::write(&texto, b"not an executable").unwrap();
+
+        let mut player = MpvPlayer::default();
+        assert!(player.configurar_executavel(exe.clone()).is_ok());
+        assert_eq!(player.caminho_executavel_detectado(), Some(exe.clone()));
+        assert!(player.configurar_executavel(texto.clone()).is_err());
+
+        let _ = std::fs::remove_file(exe);
+        let _ = std::fs::remove_file(texto);
+    }
+}
+
 impl Drop for MpvPlayer {
     fn drop(&mut self) {
         if let Some(child) = self.child.as_mut() {
