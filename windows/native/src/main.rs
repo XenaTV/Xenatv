@@ -1410,6 +1410,28 @@ impl XenaTv {
 
     fn tela_inicio(&mut self, ui: &mut egui::Ui) {
         let pastas_ativas = self.pastas_cache.iter().filter(|(_, total)| *total > 0).count();
+
+        // A Home usa somente itens que existem de fato no histórico e nos favoritos.
+        let recentes_home: Vec<(usize, String, String, Option<String>)> = self.recentes.iter()
+            .take(8)
+            .filter_map(|url| {
+                self.catalogo.canais.iter().position(|canal| &canal.url == url)
+                    .map(|indice| {
+                        let canal = &self.catalogo.canais[indice];
+                        (indice, canal.nome.clone(), canal.grupo.clone(), canal.logo.clone())
+                    })
+            })
+            .collect();
+
+        let favoritos_home: Vec<(usize, String, String, Option<String>)> = self.catalogo.canais.iter()
+            .enumerate()
+            .filter(|(_, canal)| self.favoritos.contains(&canal.url))
+            .take(8)
+            .map(|(indice, canal)| {
+                (indice, canal.nome.clone(), canal.grupo.clone(), canal.logo.clone())
+            })
+            .collect();
+
         egui::Frame::new()
             .fill(Color32::from_rgba_unmultiplied(16, 17, 35, 238))
             .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(166, 113, 255, 110)))
@@ -1459,6 +1481,118 @@ impl XenaTv {
                         self.escolher_lista();
                     }
                 });
+
+                ui.add_space(20.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.heading(RichText::new("Continuar assistindo").color(Color32::WHITE));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.small_button("Ver todos").clicked() {
+                            self.selecionar_aba("Recentes");
+                        }
+                    });
+                });
+
+                if recentes_home.is_empty() {
+                    ui.label(RichText::new("Os canais que você reproduzir aparecerão aqui.").size(12.0).color(Color32::from_rgb(174, 169, 190)));
+                } else {
+                    egui::ScrollArea::horizontal().auto_shrink([false, true]).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            for (indice, nome, grupo, logo) in recentes_home {
+                                let textura = logo.as_deref().and_then(|url| self.logo_cache.textura(url));
+                                if textura.is_none() {
+                                    if let Some(url) = logo.as_deref() {
+                                        self.logo_cache.solicitar(url);
+                                    }
+                                }
+                                let clicou = egui::Frame::new()
+                                    .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 10))
+                                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(166, 113, 255, 50)))
+                                    .corner_radius(14)
+                                    .inner_margin(10)
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(190.0);
+                                        ui.horizontal(|ui| {
+                                            if let Some(textura) = textura {
+                                                ui.add(egui::Image::new((textura.id(), Vec2::new(48.0, 48.0))).fit_to_exact_size(Vec2::new(48.0, 48.0)));
+                                            } else {
+                                                ui.allocate_ui(Vec2::new(48.0, 48.0), |ui| {
+                                                    ui.centered_and_justified(|ui| {
+                                                        ui.label(RichText::new("✦").size(20.0).color(Self::acento()));
+                                                    });
+                                                });
+                                            }
+                                            ui.vertical(|ui| {
+                                                let resposta = ui.add_sized(
+                                                    [125.0, 38.0],
+                                                    egui::Button::new(RichText::new(&nome).strong().color(Color32::WHITE)),
+                                                );
+                                                ui.label(RichText::new(&grupo).size(10.0).color(Color32::from_rgb(174, 169, 190)));
+                                                resposta.clicked()
+                                            }).inner
+                                        }).inner
+                                    }).inner;
+                                if clicou {
+                                    self.registrar_recente(indice);
+                                }
+                            }
+                        });
+                    });
+                }
+
+                if !favoritos_home.is_empty() {
+                    ui.add_space(16.0);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.heading(RichText::new("Seus favoritos").color(Color32::WHITE));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.small_button("Ver todos").clicked() {
+                                self.selecionar_aba("Favoritos");
+                            }
+                        });
+                    });
+                    egui::ScrollArea::horizontal().auto_shrink([false, true]).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            for (indice, nome, grupo, logo) in favoritos_home {
+                                let textura = logo.as_deref().and_then(|url| self.logo_cache.textura(url));
+                                if textura.is_none() {
+                                    if let Some(url) = logo.as_deref() {
+                                        self.logo_cache.solicitar(url);
+                                    }
+                                }
+                                let clicou = egui::Frame::new()
+                                    .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 10))
+                                    .corner_radius(14)
+                                    .inner_margin(10)
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(190.0);
+                                        ui.horizontal(|ui| {
+                                            if let Some(textura) = textura {
+                                                ui.add(egui::Image::new((textura.id(), Vec2::new(48.0, 48.0))).fit_to_exact_size(Vec2::new(48.0, 48.0)));
+                                            } else {
+                                                ui.allocate_ui(Vec2::new(48.0, 48.0), |ui| {
+                                                    ui.centered_and_justified(|ui| {
+                                                        ui.label(RichText::new("★").size(20.0).color(Self::acento()));
+                                                    });
+                                                });
+                                            }
+                                            ui.vertical(|ui| {
+                                                let resposta = ui.add_sized(
+                                                    [125.0, 38.0],
+                                                    egui::Button::new(RichText::new(&nome).strong().color(Color32::WHITE)),
+                                                );
+                                                ui.label(RichText::new(&grupo).size(10.0).color(Color32::from_rgb(174, 169, 190)));
+                                                resposta.clicked()
+                                            }).inner
+                                        }).inner
+                                    }).inner;
+                                if clicou {
+                                    self.registrar_recente(indice);
+                                }
+                            }
+                        });
+                    });
+                }
 
                 ui.add_space(18.0);
                 if self.catalogo.canais.is_empty() {
