@@ -134,6 +134,7 @@ struct XenaTv {
     player: mpv::MpvPlayer,
     volume: f32,
     pausado: bool,
+    rolagem_pendente: bool,
 }
 
 impl Default for XenaTv {
@@ -165,6 +166,7 @@ impl Default for XenaTv {
             player: mpv::MpvPlayer::default(),
             volume: 85.0,
             pausado: false,
+            rolagem_pendente: false,
         };
         app.carregar_estado();
         app
@@ -421,6 +423,7 @@ impl XenaTv {
                     .filter_map(|(i, c)| self.favoritos.contains(&c.url).then_some(i)).collect(),
                 "Recentes" => self.recentes.iter().filter_map(|url|
                     self.catalogo.canais.iter().position(|c| &c.url == url)).collect(),
+                "Filmes e Séries" => self.catalogo.filtrar(&self.pasta, ""),
                 _ if !busca.is_empty() => (0..self.catalogo.canais.len()).collect(),
                 _ => self.catalogo.filtrar(&self.pasta, ""),
             };
@@ -435,6 +438,35 @@ impl XenaTv {
         }
 
         Arc::clone(&self.indices_cache)
+    }
+
+    fn selecionar_posicao_visivel(&mut self, posicao: usize) {
+        let itens = self.indices_visiveis();
+        if let Some(&indice) = itens.get(posicao) {
+            if self.selecionado != Some(indice) {
+                self.selecionado = Some(indice);
+                self.rolagem_pendente = true;
+            }
+        }
+    }
+
+    fn mover_selecao(&mut self, deslocamento: isize) {
+        let itens = self.indices_visiveis();
+        if itens.is_empty() {
+            return;
+        }
+
+        let atual = self.selecionado.and_then(|selecionado|
+            itens.iter().position(|&indice| indice == selecionado)
+        );
+
+        let destino = match atual {
+            Some(posicao) => (posicao as isize + deslocamento)
+                .clamp(0, itens.len().saturating_sub(1) as isize) as usize,
+            None if deslocamento < 0 => itens.len() - 1,
+            None => 0,
+        };
+        self.selecionar_posicao_visivel(destino);
     }
 
     fn cor_vidro() -> Color32 { Color32::from_rgba_unmultiplied(11, 12, 24, 218) }
@@ -619,7 +651,20 @@ impl XenaTv {
                         if ui.button("Importar lista M3U").clicked() { self.escolher_lista(); }
                     });
                 } else {
-                    egui::ScrollArea::vertical().auto_shrink([false,false]).show_rows(ui, 64.0, encontrados.len(), |ui, range| {
+                    let altura_livre = ui.available_height();
+                    let rolar_para_selecao = if self.rolagem_pendente {
+                        self.rolagem_pendente = false;
+                        self.selecionado.and_then(|selecionado|
+                            encontrados.iter().position(|&indice| indice == selecionado)
+                        ).map(|posicao| (posicao as f32 * 64.0 - altura_livre * 0.5).max(0.0))
+                    } else {
+                        None
+                    };
+                    let mut lista = egui::ScrollArea::vertical().auto_shrink([false,false]);
+                    if let Some(offset) = rolar_para_selecao {
+                        lista = lista.vertical_scroll_offset(offset);
+                    }
+                    lista.show_rows(ui, 64.0, encontrados.len(), |ui, range| {
                         for pos in range {
                             let indice = encontrados[pos];
                             let canal = &self.catalogo.canais[indice];
@@ -801,21 +846,37 @@ impl eframe::App for XenaTv {
         let ctx = ui.ctx().clone();
         ctx.set_visuals(egui::Visuals::dark());
 
-        let (f11, tecla_lista, tecla_favorito, tecla_guia, enter) = ctx.input(|i| (
+        let (f11, tecla_lista, tecla_favorito, tecla_guia, enter,
+            cima, baixo, pagina_cima, pagina_baixo, inicio_lista, fim_lista) = ctx.input(|i| (
             i.key_pressed(egui::Key::F11),
             i.key_pressed(egui::Key::L),
             i.key_pressed(egui::Key::S),
             i.key_pressed(egui::Key::G),
             i.key_pressed(egui::Key::Enter),
+            i.key_pressed(egui::Key::ArrowUp),
+            i.key_pressed(egui::Key::ArrowDown),
+            i.key_pressed(egui::Key::PageUp),
+            i.key_pressed(egui::Key::PageDown),
+            i.key_pressed(egui::Key::Home),
+            i.key_pressed(egui::Key::End),
         ));
         if f11 {
             self.tela_cheia = !self.tela_cheia;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.tela_cheia));
         }
 
-        // L/G/S/Enter são atalhos globais apenas quando nenhum campo recebe texto.
+        // Os atalhos globais não interferem na digitação em campos de texto.
         if !ctx.egui_wants_keyboard_input() {
             if tecla_lista || tecla_guia { self.lista_visivel = !self.lista_visivel; }
+            if cima { self.mover_selecao(-1); }
+            if baixo { self.mover_selecao(1); }
+            if pagina_cima { self.mover_selecao(-10); }
+            if pagina_baixo { self.mover_selecao(10); }
+            if inicio_lista { self.selecionar_posicao_visivel(0); }
+            if fim_lista {
+                let total = self.indices_visiveis().len();
+                if total > 0 { self.selecionar_posicao_visivel(total - 1); }
+            }
             if enter {
                 if let Some(indice) = self.selecionado { self.registrar_recente(indice); }
             }
