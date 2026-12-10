@@ -2642,7 +2642,7 @@ namespace XenaTV.Windows
                         {
                             BeginInvoke((Action)delegate {
                                 _guideLogoPending.Remove(url);
-                                if (thumbnail != null && _guideImages != null && !_guideImages.IsDisposed)
+                                if (thumbnail != null && _guideImages != null && !_closing)
                                 {
                                     if (!_guideImages.Images.ContainsKey(imageKey))
                                         _guideImages.Images.Add(imageKey, thumbnail);
