@@ -445,6 +445,7 @@ namespace XenaTV.Windows
                     request.Timeout = 15000;
                     request.ReadWriteTimeout = 15000;
                     request.AllowAutoRedirect = true;
+                    request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
                     request.UserAgent = "XenaTV-Windows/0.1";
                     using (CancellationTokenRegistration registration = cancellationToken.Register(delegate { try { request.Abort(); } catch { } }))
                     using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
@@ -491,7 +492,7 @@ namespace XenaTV.Windows
         {
             if (input == null) throw new ArgumentNullException("input");
             XmlReaderSettings settings = new XmlReaderSettings {
-                DtdProcessing = DtdProcessing.Prohibit,
+                DtdProcessing = DtdProcessing.Ignore,
                 XmlResolver = null,
                 MaxCharactersInDocument = MaxDocumentCharacters,
                 MaxCharactersFromEntities = 1024,
@@ -2720,7 +2721,7 @@ namespace XenaTV.Windows
             };
             _volumeBar.Minimum = 0; _volumeBar.Maximum = 100; _volumeBar.Value = 80;
             _volumeBar.SmallChange = 1; _volumeBar.LargeChange = 5; _volumeBar.TickStyle = TickStyle.None;
-            _volumeBar.Width = 96; _volumeBar.Height = 30; _volumeBar.AutoSize = false;
+            _volumeBar.Width = 96; _volumeBar.Height = 30; _volumeBar.AutoSize = false; _volumeBar.Enabled = false;
             _volumeBar.BackColor = Color.FromArgb(18, 16, 25); _volumeBar.Margin = new Padding(0, 2, 4, 0);
             _volumeBar.Scroll += delegate { LibVlcPlayer.SetVolume(_volumeBar.Value); };
             controls.SizeChanged += delegate { _playerStatus.Width = Math.Max(100, controls.ClientSize.Width - 525); };
@@ -2743,7 +2744,11 @@ namespace XenaTV.Windows
                 try {
                     LibVlcPlayer.Initialize(_video.Handle);
                     int currentVolume = LibVlcPlayer.Volume();
-                    if (currentVolume >= 0) _volumeBar.Value = Math.Max(_volumeBar.Minimum, Math.Min(_volumeBar.Maximum, currentVolume));
+                    if (currentVolume >= 0)
+                    {
+                        _volumeBar.Value = Math.Max(_volumeBar.Minimum, Math.Min(_volumeBar.Maximum, currentVolume));
+                        _volumeBar.Enabled = true;
+                    }
                     _playerStatus.Text = "LibVLC nativo disponível";
                 }
                 catch (Exception ex)
