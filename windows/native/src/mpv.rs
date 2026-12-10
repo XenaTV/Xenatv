@@ -24,6 +24,14 @@ impl Default for MpvPlayer {
     }
 }
 
+fn configuracao_modo_video(modo: &str) -> (f64, &'static str) {
+    match modo {
+        "Preencher" => (1.0, "no"),
+        "Original" => (0.0, "downscale-big"),
+        _ => (0.0, "no"),
+    }
+}
+
 impl MpvPlayer {
     pub fn caminho_executavel_detectado(&self) -> Option<PathBuf> {
         self.executavel_manual.clone().or_else(Self::localizar_executavel)
@@ -141,11 +149,7 @@ impl MpvPlayer {
 
     /// Ajusta o enquadramento sem deformar a proporção do conteúdo.
     pub fn definir_modo_video(&self, modo: &str) -> Result<(), String> {
-        let (panscan, video_unscaled) = match modo {
-            "Preencher" => (1.0, "no"),
-            "Original" => (0.0, "downscale-big"),
-            _ => (0.0, "no"),
-        };
+        let (panscan, video_unscaled) = configuracao_modo_video(modo);
         self.enviar(serde_json::json!({"command": ["set_property", "video-unscaled", video_unscaled]}))?;
         self.enviar(serde_json::json!({"command": ["set_property", "panscan", panscan]}))
     }
@@ -195,6 +199,14 @@ impl MpvPlayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mapeia_modos_de_enquadramento_sem_distorcer_proporcao() {
+        assert_eq!(configuracao_modo_video("Ajustar"), (0.0, "no"));
+        assert_eq!(configuracao_modo_video("Preencher"), (1.0, "no"));
+        assert_eq!(configuracao_modo_video("Original"), (0.0, "downscale-big"));
+        assert_eq!(configuracao_modo_video("modo desconhecido"), (0.0, "no"));
+    }
 
     #[test]
     fn aceita_executavel_explicito_e_rejeita_arquivo_que_nao_e_exe() {
