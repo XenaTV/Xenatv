@@ -1484,6 +1484,15 @@ impl XenaTv {
             })
             .collect();
 
+        let filmes_home: Vec<(usize, String, String, Option<String>)> = self.catalogo.canais.iter()
+            .enumerate()
+            .filter(|(_, canal)| canal.tipo == catalogo::TipoConteudo::Filme)
+            .take(8)
+            .map(|(indice, canal)| {
+                (indice, canal.nome.clone(), canal.grupo.clone(), canal.logo.clone())
+            })
+            .collect();
+
         let episodios_home: Vec<(usize, String, String, Option<String>)> = self.catalogo.canais.iter()
             .enumerate()
             .filter(|(_, canal)| canal.tipo == catalogo::TipoConteudo::Episodio)
@@ -1580,6 +1589,63 @@ impl XenaTv {
                                                 ui.allocate_ui(Vec2::new(48.0, 48.0), |ui| {
                                                     ui.centered_and_justified(|ui| {
                                                         ui.label(RichText::new("✦").size(20.0).color(Self::acento()));
+                                                    });
+                                                });
+                                            }
+                                            ui.vertical(|ui| {
+                                                let resposta = ui.add_sized(
+                                                    [125.0, 38.0],
+                                                    egui::Button::new(RichText::new(&nome).strong().color(Color32::WHITE)),
+                                                );
+                                                ui.label(RichText::new(&grupo).size(10.0).color(Color32::from_rgb(174, 169, 190)));
+                                                resposta.clicked()
+                                            }).inner
+                                        }).inner
+                                    }).inner;
+                                if clicou {
+                                    self.registrar_recente(indice);
+                                }
+                            }
+                        });
+                    });
+                }
+
+                if !filmes_home.is_empty() {
+                    ui.add_space(16.0);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.heading(RichText::new("Filmes disponíveis").color(Color32::WHITE));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.small_button("Ver filmes").clicked() {
+                                self.selecionar_aba("Filmes e Séries");
+                                self.categoria_midia = "Filmes".into();
+                                self.pasta = "Filmes".into();
+                            }
+                        });
+                    });
+                    egui::ScrollArea::horizontal().auto_shrink([false, true]).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            for (indice, nome, grupo, logo) in filmes_home {
+                                let textura = logo.as_deref().and_then(|url| self.logo_cache.textura(url));
+                                if textura.is_none() {
+                                    if let Some(url) = logo.as_deref() {
+                                        self.logo_cache.solicitar(url);
+                                    }
+                                }
+                                let clicou = egui::Frame::new()
+                                    .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 10))
+                                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(166, 113, 255, 50)))
+                                    .corner_radius(14)
+                                    .inner_margin(10)
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(190.0);
+                                        ui.horizontal(|ui| {
+                                            if let Some(textura) = textura {
+                                                ui.add(egui::Image::new((textura.id(), Vec2::new(48.0, 48.0))).fit_to_exact_size(Vec2::new(48.0, 48.0)));
+                                            } else {
+                                                ui.allocate_ui(Vec2::new(48.0, 48.0), |ui| {
+                                                    ui.centered_and_justified(|ui| {
+                                                        ui.label(RichText::new("▣").size(18.0).color(Self::acento()));
                                                     });
                                                 });
                                             }
