@@ -256,7 +256,7 @@ fn classificar_conteudo(
         }
     }
 
-    let caminho = url.split(['?', '#']).next().unwrap_or(url).to_lowercase();
+    let caminho = url.split(|ch| ch == '?' || ch == '#').next().unwrap_or(url).to_lowercase();
     let segmentos: Vec<&str> = caminho.split('/').collect();
     if segmentos.iter().any(|p| *p == "movie" || *p == "movies" || *p == "film" || *p == "films") {
         return TipoConteudo::Filme;
@@ -278,8 +278,9 @@ fn classificar_conteudo(
     if grupo_series && !grupo_filmes { return TipoConteudo::Episodio; }
     if grupo_filmes && grupo_series { return TipoConteudo::MidiaNaoClassificada; }
 
-    if grupo_normalizado == "vod" || grupo_normalizado.contains("video on demand")
-        || grupo_normalizado == "on demand" || grupo_normalizado == "acervo"
+    if grupo_normalizado == "vod" || grupo_normalizado.contains("vod ")
+        || grupo_normalizado.contains("video on demand") || grupo_normalizado.contains("on demand")
+        || grupo_normalizado == "acervo"
     {
         return TipoConteudo::MidiaNaoClassificada;
     }
@@ -497,6 +498,10 @@ mod tests {
         assert_eq!(catalogo.filtrar("Filmes e Séries", "").len(), 2);
         assert_eq!(catalogo.filtrar("Todos os canais", "").len(), 1);
         assert_eq!(catalogo.filtrar("VOD", "").len(), 2);
+        let pastas = catalogo.pastas();
+        assert_eq!(pastas.iter().find(|(nome, _)| nome == "Filmes").unwrap().1, 1);
+        assert_eq!(pastas.iter().find(|(nome, _)| nome == "Séries").unwrap().1, 1);
+        assert_eq!(pastas.iter().find(|(nome, _)| nome == "Filmes e Séries").unwrap().1, 2);
     }
 
     #[test]
