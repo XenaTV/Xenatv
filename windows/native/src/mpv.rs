@@ -153,6 +153,14 @@ impl MpvPlayer {
         self.enviar(serde_json::json!({"command": ["set_property", "volume", valor]}))
     }
 
+    pub fn buscar_relativo(&self, segundos: i32) -> Result<(), String> {
+        self.enviar(serde_json::json!({"command": ["seek", segundos, "relative"]}))
+    }
+
+    pub fn definir_mudo(&self, mutado: bool) -> Result<(), String> {
+        self.enviar(serde_json::json!({"command": ["set_property", "mute", mutado]}))
+    }
+
     fn enviar(&self, comando: serde_json::Value) -> Result<(), String> {
         let fila = self.comandos.as_ref().ok_or_else(|| "O player ainda não foi iniciado.".to_string())?;
         fila.send(comando).map_err(|_| "A fila de comandos do mpv foi encerrada.".to_string())
