@@ -1837,6 +1837,20 @@ namespace XenaTV.Windows
             return null;
         }
 
+        private void DisposeArtworkSafely(Image image)
+        {
+            if (image == null) return;
+            // Cache eviction may run on a worker while WinForms is painting this image.
+            // Dispose on the UI thread so an in-progress DrawImage cannot race disposal.
+            if (IsDisposed || !IsHandleCreated) { image.Dispose(); return; }
+            try
+            {
+                if (InvokeRequired) BeginInvoke((Action)image.Dispose);
+                else image.Dispose();
+            }
+            catch { image.Dispose(); }
+        }
+
         private void LoadArtworkAsync(string url)
         {
             Task.Run(() =>
@@ -1909,7 +1923,7 @@ namespace XenaTV.Windows
                             if (_artwork.TryGetValue(url, out replaced))
                             {
                                 _artwork[url] = loaded;
-                                if (!Object.ReferenceEquals(replaced, loaded)) replaced.Dispose();
+                                if (!Object.ReferenceEquals(replaced, loaded)) DisposeArtworkSafely(replaced);
                             }
                             else
                             {
@@ -1920,7 +1934,7 @@ namespace XenaTV.Windows
                                     if (_artwork.TryGetValue(oldest, out evicted))
                                     {
                                         _artwork.Remove(oldest);
-                                        evicted.Dispose();
+                                        DisposeArtworkSafely(evicted);
                                     }
                                 }
                                 _artwork[url] = loaded;
