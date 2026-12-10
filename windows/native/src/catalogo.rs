@@ -11,9 +11,9 @@ pub struct Catalogo {
     pub canais: Vec<Canal>,
 }
 
-const PASTAS_PADRAO: [&str; 10] = [
-    "TV Aberta", "Filmes e Séries", "Esportes", "Notícias", "Infantil",
-    "Documentários", "Pluto TV", "24 Horas", "Variedades", "Adulto",
+const PASTAS_PADRAO: [&str; 12] = [
+    "TV Aberta", "Filmes e Séries", "Filmes", "Séries", "Esportes", "Notícias",
+    "Infantil", "Documentários", "Pluto TV", "24 Horas", "Variedades", "Adulto",
 ];
 
 impl Catalogo {
@@ -94,6 +94,9 @@ impl Catalogo {
             if let Some(padrao) = categoria_padrao(grupo) {
                 if padrao != grupo {
                     *grupos.entry(padrao.into()).or_default() += 1;
+                    if padrao == "Filmes" || padrao == "Séries" {
+                        *grupos.entry("Filmes e Séries".into()).or_default() += 1;
+                    }
                 }
             }
         }
@@ -104,9 +107,11 @@ impl Catalogo {
         let termo = busca.trim().to_lowercase();
         self.canais.iter().enumerate().filter_map(|(i, c)| {
             let grupo = if c.grupo.trim().is_empty() { "Outros" } else { &c.grupo };
+            let categoria = categoria_padrao(grupo);
             let pasta_ok = pasta == "Todos os canais"
                 || grupo == pasta
-                || categoria_padrao(grupo) == Some(pasta);
+                || categoria == Some(pasta)
+                || (pasta == "Filmes e Séries" && (categoria == Some("Filmes") || categoria == Some("Séries")));
             let busca_ok = termo.is_empty()
                 || c.nome.to_lowercase().contains(&termo)
                 || c.grupo.to_lowercase().contains(&termo);
@@ -192,7 +197,9 @@ fn atributos_extinf(info: &str) -> std::collections::HashMap<String, String> {
 fn categoria_padrao(grupo: &str) -> Option<&'static str> {
     let g = grupo.to_lowercase();
     if g.contains("tv aberta") || g.contains("abertos") || g.contains("aberta") { Some("TV Aberta") }
-    else if g.contains("filme") || g.contains("série") || g.contains("serie") || g.contains("cinema") { Some("Filmes e Séries") }
+    else if (g.contains("filme") || g.contains("cinema")) && (g.contains("série") || g.contains("serie") || g.contains("series")) { Some("Filmes e Séries") }
+    else if g.contains("série") || g.contains("serie") || g.contains("series") { Some("Séries") }
+    else if g.contains("filme") || g.contains("cinema") || g.contains("movie") { Some("Filmes") }
     else if g.contains("esporte") || g.contains("sport") || g.contains("futebol") { Some("Esportes") }
     else if g.contains("notícia") || g.contains("noticia") || g.contains("news") { Some("Notícias") }
     else if g.contains("infantil") || g.contains("kids") || g.contains("criança") { Some("Infantil") }
@@ -245,6 +252,15 @@ mod tests {
         assert_eq!(catalogo.canais[0].nome, "Canal, edição especial");
         assert_eq!(catalogo.canais[0].grupo, "Filmes, Brasil");
         assert_eq!(catalogo.canais[0].logo.as_deref(), Some("https://img.invalid/a b.png"));
+    }
+
+    #[test]
+    fn separa_filmes_e_series_sem_perder_a_pasta_conjunta() {
+        let m3u = "#EXTM3U\n#EXTINF:-1 group-title=\"Filmes | Ação\",Filme A\nhttps://a.invalid/filme\n#EXTINF:-1 group-title=\"Séries | Drama\",Série B\nhttps://a.invalid/serie\n";
+        let catalogo = Catalogo::from_m3u(m3u);
+        assert_eq!(catalogo.filtrar("Filmes", "").len(), 1);
+        assert_eq!(catalogo.filtrar("Séries", "").len(), 1);
+        assert_eq!(catalogo.filtrar("Filmes e Séries", "").len(), 2);
     }
 
     #[test]
