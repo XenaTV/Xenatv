@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use aes_gcm::{aead::{Aead, KeyInit}, Aes256Gcm, Nonce};
 #[cfg(windows)]
 use rand::{rngs::OsRng, RngCore};
-#[cfg(windows)]
 use zeroize::Zeroizing;
 
 use std::{
@@ -860,7 +859,8 @@ impl XenaTv {
     fn importar_xtream(&mut self) {
         let servidor = self.xtream_servidor.trim().to_string();
         let usuario = self.xtream_usuario.trim().to_string();
-        let senha = self.xtream_senha.clone();
+        // Transfere a senha para um buffer que é zerado ao final da tarefa.
+        let senha = Zeroizing::new(std::mem::take(&mut self.xtream_senha));
 
         if self.restauracao_catalogo_em_andamento.is_some() {
             self.status = "Aguarde a restauração do catálogo salvo antes de importar outra lista.".into();
@@ -875,8 +875,6 @@ impl XenaTv {
             return;
         }
 
-        // Limpa a senha do campo imediatamente; a cópia de trabalho vive só até o fim da requisição.
-        self.xtream_senha.clear();
         let catalogo_base = self.catalogo.clone();
         self.iniciar_importacao(move || {
             let texto = fontes::baixar_lista_xtream(&servidor, &usuario, &senha)?;
