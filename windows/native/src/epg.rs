@@ -1,4 +1,5 @@
 use chrono::{DateTime, NaiveDateTime};
+use crate::logos::ip_publico;
 use quick_xml::{
     events::{BytesStart, Event},
     reader::Reader,
@@ -8,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     io::Read,
-    net::{IpAddr, ToSocketAddrs},
+    net::ToSocketAddrs,
     time::Duration,
 };
 
@@ -266,21 +267,6 @@ pub fn parsear_xmltv(xml: &str) -> Result<Guia, String> {
     Ok(guia)
 }
 
-fn ip_publico(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => ip.is_global()
-            && !ip.is_private()
-            && !ip.is_loopback()
-            && !ip.is_link_local()
-            && !ip.is_broadcast()
-            && !ip.is_unspecified(),
-        IpAddr::V6(ip) => ip.is_global()
-            && !ip.is_loopback()
-            && !ip.is_unspecified()
-            && !ip.is_unique_local()
-            && !ip.is_unicast_link_local(),
-    }
-}
 
 /// Baixa XMLTV de host público apenas, sem redirects/proxy e com limite de bytes.
 pub fn baixar_xmltv(endereco: &str) -> Result<Guia, String> {
@@ -334,6 +320,7 @@ pub fn baixar_xmltv(endereco: &str) -> Result<Guia, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::net::IpAddr;
     use super::*;
 
     const XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
