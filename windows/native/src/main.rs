@@ -85,23 +85,31 @@ impl XenaTv {
     fn importar_arquivo(&mut self, path: PathBuf) {
         match std::fs::read_to_string(&path) {
             Ok(texto) => {
-                self.catalogo = catalogo::Catalogo::from_m3u(&texto);
+                let novos = catalogo::Catalogo::from_m3u(&texto);
+                let quantidade = novos.canais.len();
+                self.catalogo.canais.extend(novos.canais);
                 self.arquivo_lista = Some(path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| "lista".into()));
                 self.aba = "Ao Vivo".into();
                 self.pasta = "Todos os canais".into();
                 self.selecionado = None;
-                self.status = format!("Lista importada: {} canais · {} pastas.", self.catalogo.canais.len(), self.catalogo.pastas().len());
+                self.status = format!("Lista adicionada: {quantidade} itens · {} no catálogo total · {} pastas.", self.catalogo.canais.len(), self.catalogo.pastas().len());
             }
             Err(erro) => self.status = format!("Não foi possível abrir a lista: {erro}"),
         }
     }
 
     fn escolher_lista(&mut self) {
-        if let Some(path) = rfd::FileDialog::new()
+        let arquivos = rfd::FileDialog::new()
             .add_filter("Listas M3U", &["m3u", "m3u8"])
-            .pick_file()
-        {
-            self.importar_arquivo(path);
+            .pick_files();
+        if let Some(arquivos) = arquivos {
+            let total = arquivos.len();
+            for path in arquivos {
+                self.importar_arquivo(path);
+            }
+            if total > 1 {
+                self.status = format!("{total} listas processadas · {} itens no catálogo.", self.catalogo.canais.len());
+            }
         }
     }
 
