@@ -4756,6 +4756,8 @@ namespace XenaTV.Windows
                     "classificação Xtream preserva os três tipos", ref failures);
                 Check(apiItems.All(i => i.UserAgent == xtream.UserAgent && i.Referer == xtream.Referer),
                     "mídias Xtream preservam User-Agent e Referer para playback", ref failures);
+                Check(apiItems.First(i => i.Type == "Live").TvgId == "news.id",
+                    "Xtream preserva epg_channel_id para associar programação XMLTV", ref failures);
                 Check(apiItems.First(i => i.Type == "Series").Url == "", "série não é tratada como URL reproduzível", ref failures);
                 List<CatalogItem> episodes = CatalogImport.ParseEpisodesFixture(File.ReadAllText(Path.Combine(fixtures, "episodes.json")), xtream, "series-301", "Série de Teste");
                 Check(episodes.Count == 1 && episodes[0].Type == "Episode" && episodes[0].Season == 1,
