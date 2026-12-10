@@ -6,6 +6,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using Microsoft.Win32;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -374,6 +375,19 @@ namespace XenaTV.Windows
 
     internal static class CatalogImport
     {
+        static CatalogImport()
+        {
+            // .NET Framework 4.8 can inherit outdated SCHANNEL defaults on older Windows installs.
+            // Keep existing protocols enabled while adding TLS 1.2 for modern HTTPS IPTV providers.
+            ServicePointManager.SecurityProtocol = ServicePointManager.SecurityProtocol | SecurityProtocolType.Tls12;
+            ServicePointManager.Expect100Continue = false;
+        }
+
+        internal static bool IsTls12Enabled()
+        {
+            return (ServicePointManager.SecurityProtocol & SecurityProtocolType.Tls12) != 0;
+        }
+
         private const int MaxItems = 1000000;
         private const int MaxResponseBytes = 100 * 1024 * 1024;
         private const int MaxM3uResponseBytes = 512 * 1024 * 1024;
@@ -1143,6 +1157,55 @@ namespace XenaTV.Windows
         }
     }
 
+    internal static class VlcRuntimeLocator
+    {
+        public static string FindDirectory()
+        {
+            List<string> candidates = new List<string>();
+            Add(candidates, Environment.GetEnvironmentVariable("XENATV_VLC_DIR"));
+            Add(candidates, Environment.GetEnvironmentVariable("VLC_HOME"));
+            Add(candidates, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VLC"));
+            Add(candidates, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "VideoLAN", "VLC"));
+
+            ReadRegistryInstallPath(candidates, RegistryHive.LocalMachine);
+            ReadRegistryInstallPath(candidates, RegistryHive.CurrentUser);
+
+            foreach (string candidate in candidates)
+            {
+                string library = Path.Combine(candidate, "libvlc.dll");
+                string core = Path.Combine(candidate, "libvlccore.dll");
+                string plugins = Path.Combine(candidate, "plugins");
+                if (File.Exists(library) && File.Exists(core) && Directory.Exists(plugins))
+                    return candidate;
+            }
+            return null;
+        }
+
+        private static void ReadRegistryInstallPath(List<string> candidates, RegistryHive hive)
+        {
+            try
+            {
+                using (RegistryKey root = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64))
+                using (RegistryKey key = root.OpenSubKey(@"SOFTWARE\VideoLAN\VLC"))
+                {
+                    if (key != null) Add(candidates, Convert.ToString(key.GetValue("InstallDir", "")));
+                }
+            }
+            catch { }
+        }
+
+        private static void Add(List<string> candidates, string value)
+        {
+            if (String.IsNullOrWhiteSpace(value)) return;
+            try
+            {
+                string path = Path.GetFullPath(Environment.ExpandEnvironmentVariables(value.Trim().Trim('"')));
+                if (!candidates.Contains(path, StringComparer.OrdinalIgnoreCase)) candidates.Add(path);
+            }
+            catch { }
+        }
+    }
+
     internal static class LibVlcPlayer
     {
         private static IntPtr _instance;
@@ -1198,9 +1261,11 @@ namespace XenaTV.Windows
         public static void Initialize(IntPtr hwnd)
         {
             if (_player != IntPtr.Zero) { libvlc_media_player_set_hwnd(_player, hwnd); return; }
-            _vlcDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "VideoLAN", "VLC");
+            _vlcDirectory = VlcRuntimeLocator.FindDirectory();
+            if (String.IsNullOrWhiteSpace(_vlcDirectory))
+                throw new FileNotFoundException(
+                    "Não encontrei uma instalação completa do VLC 64 bits. Instale o VLC x64 ou defina VLC_HOME/XENATV_VLC_DIR para a pasta que contém libvlc.dll, libvlccore.dll e plugins.");
             string library = Path.Combine(_vlcDirectory, "libvlc.dll");
-            if (!File.Exists(library)) throw new FileNotFoundException("VLC de 64 bits não encontrado em Program Files.", library);
             try
             {
                 if (!SetDllDirectory(_vlcDirectory))
@@ -1331,9 +1396,9 @@ namespace XenaTV.Windows
 
     internal sealed class CatalogCardGrid : ScrollableControl
     {
-        private const int CardWidth = 180;
-        private const int CardHeight = 300;
-        private const int Gap = 16;
+        private const int CardWidth = 194;
+        private const int CardHeight = 294;
+        private const int Gap = 18;
         private IList<CatalogItem> _items = new List<CatalogItem>();
         private readonly Dictionary<string, Image> _artwork = new Dictionary<string, Image>(StringComparer.Ordinal);
         private readonly HashSet<string> _artworkPending = new HashSet<string>(StringComparer.Ordinal);
@@ -1427,7 +1492,7 @@ namespace XenaTV.Windows
 
         private void DrawCard(Graphics graphics, Rectangle bounds, CatalogItem item, bool selected, bool hovered)
         {
-            Rectangle poster = new Rectangle(bounds.X + 1, bounds.Y + 1, bounds.Width - 2, 215);
+            Rectangle poster = new Rectangle(bounds.X + 1, bounds.Y + 1, bounds.Width - 2, 208);
             Rectangle information = new Rectangle(bounds.X + 1, bounds.Y + 213, bounds.Width - 2, bounds.Height - 214);
             Color accent = TypeColor(item.Type);
             using (GraphicsPath path = Rounded(bounds, 13))
@@ -1494,6 +1559,20 @@ namespace XenaTV.Windows
             {
                 graphics.FillPath(badgeFill, badgePath);
                 TextRenderer.DrawText(graphics, TypeLabel(item.Type), badgeFont, badge, Color.FromArgb(228, 220, 242), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+
+            string platform = PlatformLabel(item);
+            if (!String.IsNullOrEmpty(platform))
+            {
+                Rectangle platformBadge = new Rectangle(poster.X + 10, poster.Y + 38, 116, 21);
+                using (GraphicsPath platformPath = Rounded(platformBadge, 7))
+                using (SolidBrush platformFill = new SolidBrush(Color.FromArgb(205, PlatformColor(platform).R, PlatformColor(platform).G, PlatformColor(platform).B)))
+                using (Font platformFont = new Font("Segoe UI Semibold", 7.1F, FontStyle.Bold))
+                {
+                    graphics.FillPath(platformFill, platformPath);
+                    TextRenderer.DrawText(graphics, platform, platformFont, platformBadge,
+                        Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                }
             }
 
             if (selected || hovered)
@@ -1627,6 +1706,32 @@ namespace XenaTV.Windows
             path.AddArc(bounds.X, bounds.Bottom - diameter, diameter, diameter, 90, 90);
             path.CloseFigure();
             return path;
+        }
+
+        private static string PlatformLabel(CatalogItem item)
+        {
+            string value = ((item == null ? "" : item.Name) + " " + (item == null ? "" : item.Category)).ToUpperInvariant();
+            if (value.Contains("NETFLIX")) return "N  NETFLIX";
+            if (value.Contains("PRIME VIDEO") || value.Contains("AMAZON PRIME")) return "PRIME VIDEO";
+            if (value.Contains("DISNEY")) return "DISNEY+";
+            if (value.Contains("PARAMOUNT")) return "PARAMOUNT+";
+            if (value.Contains("GLOBOPLAY")) return "GLOBOPLAY";
+            if (value.Contains("CRUNCHYROLL")) return "CRUNCHYROLL";
+            if (value.Contains("APPLE TV")) return "APPLE TV+";
+            if (value.Contains("HBO MAX") || value.Contains("MAX")) return "MAX";
+            return "";
+        }
+
+        private static Color PlatformColor(string label)
+        {
+            if (label.Contains("NETFLIX")) return Color.FromArgb(190, 26, 42);
+            if (label.Contains("PRIME")) return Color.FromArgb(18, 89, 138);
+            if (label.Contains("DISNEY")) return Color.FromArgb(28, 67, 142);
+            if (label.Contains("PARAMOUNT")) return Color.FromArgb(36, 95, 165);
+            if (label.Contains("GLOBOPLAY")) return Color.FromArgb(175, 37, 48);
+            if (label.Contains("CRUNCHYROLL")) return Color.FromArgb(196, 99, 22);
+            if (label.Contains("APPLE")) return Color.FromArgb(77, 75, 88);
+            return Color.FromArgb(58, 69, 112);
         }
 
         private static Color TypeColor(string type)
@@ -1832,24 +1937,30 @@ namespace XenaTV.Windows
                     e.Graphics.FillRectangle(brush, header.ClientRectangle);
                 using (Pen pen = new Pen(Color.FromArgb(72, 75, 70, 104))) e.Graphics.DrawLine(pen, 0, header.Height - 1, header.Width, header.Height - 1);
             };
-            Label brand = new Label { Text = "XenaTV", AutoSize = true, Font = new Font("Segoe UI Semibold", 25F, FontStyle.Bold), ForeColor = Color.FromArgb(229, 211, 255), Location = new Point(22, 7) };
-            Label subtitle = new Label { Text = "SUA CENTRAL DE ENTRETENIMENTO", AutoSize = true, Font = new Font("Segoe UI", 8F, FontStyle.Bold), ForeColor = Color.FromArgb(143, 207, 180), Location = new Point(185, 29) };
-            header.Controls.Add(brand); header.Controls.Add(subtitle);
+            PictureBox brandMark = new PictureBox {
+                Location = new Point(22, 12), Size = new Size(48, 48),
+                SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Transparent, TabStop = false
+            };
+            try { brandMark.Image = Image.FromFile(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", "xenatv-mark.png")); }
+            catch { brandMark.Visible = false; }
+            Label brand = new Label { Text = "XenaTV", AutoSize = true, Font = new Font("Segoe UI Semibold", 27F, FontStyle.Bold), ForeColor = Color.FromArgb(229, 211, 255), Location = new Point(82, 5) };
+            Label subtitle = new Label { Text = "SUA CENTRAL DE ENTRETENIMENTO", AutoSize = true, Font = new Font("Segoe UI", 8F, FontStyle.Bold), ForeColor = Color.FromArgb(143, 207, 180), Location = new Point(218, 31) };
+            header.Controls.Add(brandMark); header.Controls.Add(brand); header.Controls.Add(subtitle);
             root.Controls.Add(header, 0, 0);
 
             TableLayoutPanel body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = BackColor };
-            body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 204));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 224));
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             root.Controls.Add(body, 0, 1);
 
             Panel sidebar = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(15, 13, 23), Padding = new Padding(14, 22, 12, 12) };
-            FlowLayoutPanel nav = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, Height = 350 };
-            AddNav(nav, "TV AO VIVO", "Live");
-            AddNav(nav, "FILMES", "Movie");
-            AddNav(nav, "SÉRIES", "Series");
-            AddNav(nav, "TODOS OS ITENS", "All");
-            Button sources = StyledButton("FONTES E LISTAS", false);
-            sources.Width = 178; sources.Click += delegate { ShowSources(); };
+            FlowLayoutPanel nav = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, Height = 380 };
+            AddNav(nav, "◉   TV AO VIVO", "Live");
+            AddNav(nav, "▣   FILMES", "Movie");
+            AddNav(nav, "▤   SÉRIES", "Series");
+            AddNav(nav, "⌕   TODOS OS ITENS", "All");
+            Button sources = StyledButton("⚙   FONTES E LISTAS", false);
+            sources.Width = 198; sources.Click += delegate { ShowSources(); };
             nav.Controls.Add(sources);
             sidebar.Controls.Add(nav);
             Label sidebarNote = new Label { Dock = DockStyle.Bottom, Height = 58, Text = "Importações protegidas na conta atual do Windows.", ForeColor = Color.FromArgb(143, 135, 159), Font = new Font("Segoe UI", 8.5F) };
@@ -1858,9 +1969,9 @@ namespace XenaTV.Windows
 
             TableLayoutPanel content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(22, 12, 22, 12) };
             content.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
-            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 124));
-            content.RowStyles.Add(new RowStyle(SizeType.Percent, 58));
-            content.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
+            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 140));
+            content.RowStyles.Add(new RowStyle(SizeType.Percent, 66));
+            content.RowStyles.Add(new RowStyle(SizeType.Percent, 34));
             body.Controls.Add(content, 1, 0);
 
             FlowLayoutPanel toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 5, 0, 4) };
@@ -1932,7 +2043,12 @@ namespace XenaTV.Windows
             content.Controls.Add(player, 0, 3);
             Load += delegate {
                 try { LibVlcPlayer.Initialize(_video.Handle); _playerStatus.Text = "LibVLC nativo disponível"; }
-                catch { _playerStatus.Text = "Player indisponível: instale VLC 64 bits para habilitar reprodução."; }
+                catch (Exception ex)
+                {
+                    AppDiagnostics.Write("player-initialize", ex);
+                    _playerStatus.ForeColor = Color.FromArgb(224, 137, 137);
+                    _playerStatus.Text = "Player indisponível: " + AppDiagnostics.SafeSummary(ex);
+                }
             };
             Shown += async delegate { await LoadStateAsync(); };
             FormClosing += delegate {
@@ -2026,7 +2142,7 @@ namespace XenaTV.Windows
         {
             Button button = StyledButton(caption, key == "Live");
             _sectionButtons[key] = button;
-            button.Width = 178; button.Click += delegate {
+            button.Width = 198; button.TextAlign = ContentAlignment.MiddleLeft; button.Padding = new Padding(14, 0, 4, 0); button.Click += delegate {
                 CancelEpisodeLoad();
                 _focusedSeriesSourceId = null; _focusedSeriesId = null;
                 _section = key; _sectionTitle.Text = caption; UpdateNavigationSelection(); RefreshCatalogAsync(true);
@@ -2728,6 +2844,8 @@ namespace XenaTV.Windows
                 HttpWebRequest headerRequest = CatalogImport.CreateRequest("https://example.test/player_api.php", headerSource);
                 Check(headerRequest.UserAgent == "XenaTV-fixture-agent" && headerRequest.Referer == "https://example.test/allowed",
                     "requisições Xtream aplicam User-Agent e Referer da fonte", ref failures);
+                Check(CatalogImport.IsTls12Enabled(),
+                    "requisições HTTPS habilitam TLS 1.2 no .NET Framework", ref failures);
                 string sanitized = AppDiagnostics.Sanitize(
                     "https://provider.test/live/fixture-user/fixture-password/33.ts?username=fixture-user&password=fixture-password&token=fixture-token",
                     new Source { Address = "https://provider.test", UserName = "fixture-user", Secret = "fixture-password" }, null);
