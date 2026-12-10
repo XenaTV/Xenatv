@@ -6,6 +6,13 @@ mod mpv;
 
 use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Stroke, Vec2};
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
+use aes_gcm::{aead::{Aead, KeyInit}, Aes256Gcm, Nonce};
+#[cfg(windows)]
+use rand::{rngs::OsRng, RngCore};
+#[cfg(windows)]
+use zeroize::Zeroizing;
+
 use std::{
     collections::HashSet,
     path::PathBuf,
@@ -54,7 +61,189 @@ fn desserializar_cache_catalogo(texto: &str) -> Result<catalogo::Catalogo, Strin
     Ok(catalogo::Catalogo::from_canais(cache.canais))
 }
 
-const ESTADO_MAGIC: &[u8] = b"XENATV-DPAPI-1\0";
+const ESTADO_MAGIC: &[u8] = b"XENATV-AESGCM-DPAPI-1\\0";
+const ESTADO_MAGIC_LEGADO: &[u8] = b"XENATV-DPAPI-1\\0";
+const TAMANHO_CHAVE_AES: usize = 32;
+const TAMANHO_NONCE_AES: usize = 12;
+const TAMANHO_MAXIMO_CHAVE_PROTEGIDA: usize = 4096;
+const LIMITE_LEGADO_DPAPI: usize = 1024 * 1024;
+
+fn ler_arquivo_estado(path: &std::path::Path) -> Result<String, String> {
+    let bytes = std::fs::read(path)
+        .map_err(|_| "Não foi possível ler o arquivo de estado protegido.".to_string())?;
+
+    // Compatibilidade/migração dos arquivos DPAPI antigos, que continham apenas textos pequenos.
+    if bytes.starts_with(ESTADO_MAGIC_LEGADO) {
+        if bytes.len().saturating_sub(ESTADO_MAGIC_LEGADO.len()) > LIMITE_LEGADO_DPAPI {
+            return Err("O arquivo protegido usa o formato antigo e excede o limite seguro de migração.".into());
+        }
+        #[cfg(windows)]
+        {
+            let plano = windows_dpapi::decrypt_data(
+                &bytes[ESTADO_MAGIC_LEGADO.len()..],
+                windows_dpapi::Scope::User,
+                None,
+            ).map_err(|_| "O Windows não conseguiu abrir o estado legado deste usuário.".to_string())?;
+            return String::from_utf8(plano)
+                .map_err(|_| "O estado legado contém dados inválidos.".to_string());
+        }
+        #[cfg(not(windows))]
+        {
+            return Err("A leitura de estado DPAPI está disponível somente no Windows.".into());
+        }
+    }
+
+    if !bytes.starts_with(ESTADO_MAGIC) {
+        return Err("O arquivo de estado protegido tem um formato desconhecido.".into());
+    }
+
+    #[cfg(windows)]
+    {
+        let inicio_nonce = ESTADO_MAGIC.len();
+        let fim_nonce = inicio_nonce + TAMANHO_NONCE_AES;
+        let fim_tamanho = fim_nonce + 4;
+        let nonce = bytes.get(inicio_nonce..fim_nonce)
+            .ok_or_else(|| "O arquivo protegido está incompleto (nonce).".to_string())?;
+        let tamanho_bytes: [u8; 4] = bytes.get(fim_nonce..fim_tamanho)
+            .ok_or_else(|| "O arquivo protegido está incompleto (chave).".to_string())?
+            .try_into()
+            .map_err(|_| "O tamanho da chave protegida é inválido.".to_string())?;
+        let tamanho_chave = u32::from_be_bytes(tamanho_bytes) as usize;
+        if tamanho_chave == 0 || tamanho_chave > TAMANHO_MAXIMO_CHAVE_PROTEGIDA {
+            return Err("O tamanho da chave DPAPI protegida está fora do limite.".into());
+        }
+
+        let inicio_chave = fim_tamanho;
+        let fim_chave = inicio_chave.checked_add(tamanho_chave)
+            .ok_or_else(|| "O tamanho do arquivo protegido é inválido.".to_string())?;
+        let chave_protegida = bytes.get(inicio_chave..fim_chave)
+            .ok_or_else(|| "A chave DPAPI protegida está incompleta.".to_string())?;
+        let texto_cifrado = bytes.get(fim_chave..)
+            .ok_or_else(|| "O conteúdo criptografado está ausente.".to_string())?;
+
+        let chave = windows_dpapi::decrypt_data(
+            chave_protegida,
+            windows_dpapi::Scope::User,
+            None,
+        ).map_err(|_| "O Windows não conseguiu abrir a chave protegida deste usuário.".to_string())?;
+        if chave.len() != TAMANHO_CHAVE_AES {
+            return Err("A chave AES protegida tem tamanho inválido.".into());
+        }
+        let chave = Zeroizing::new(chave);
+        let cifra = Aes256Gcm::new_from_slice(&chave[..])
+            .map_err(|_| "Não foi possível inicializar a proteção AES.".to_string())?;
+        let mut plano = cifra.decrypt(Nonce::from_slice(nonce), texto_cifrado)
+            .map_err(|_| "O conteúdo protegido falhou na verificação de integridade.".to_string())?;
+        let texto = std::str::from_utf8(&plano)
+            .map_err(|_| "O conteúdo protegido não está em UTF-8 válido.".to_string())?
+            .to_string();
+        zeroize::Zeroize::zeroize(&mut plano);
+        Ok(texto)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = bytes;
+        Err("A leitura de estado protegido está disponível somente no Windows.".into())
+    }
+}
+
+fn ler_estado_protegido(path: &std::path::Path) -> (Option<String>, bool) {
+    let backup = path.with_extension("bak");
+    let candidatos = [path.to_path_buf(), backup];
+    let mut encontrou_arquivo = false;
+
+    for candidato in candidatos {
+        if !candidato.exists() {
+            continue;
+        }
+        encontrou_arquivo = true;
+        let formato_legado = std::fs::read(&candidato)
+            .map(|bytes| bytes.starts_with(ESTADO_MAGIC_LEGADO))
+            .unwrap_or(false);
+
+        if let Ok(texto) = ler_arquivo_estado(&candidato) {
+            if formato_legado {
+                // Atualiza arquivos pequenos do formato antigo para AES-GCM + chave DPAPI.
+                let _ = gravar_estado_protegido(path, &texto);
+            }
+            return (Some(texto), false);
+        }
+    }
+
+    (None, encontrou_arquivo)
+}
+
+fn gravar_estado_protegido(path: &std::path::Path, texto: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        if let Some(pasta) = path.parent() {
+            std::fs::create_dir_all(pasta)
+                .map_err(|_| "Não foi possível criar a pasta do estado protegido.".to_string())?;
+        }
+
+        // DPAPI protege somente a chave AES pequena; o catálogo é cifrado em bloco com AES-256-GCM.
+        let mut rng = OsRng;
+        let mut chave = Zeroizing::new([0u8; TAMANHO_CHAVE_AES]);
+        let mut nonce = [0u8; TAMANHO_NONCE_AES];
+        rng.try_fill_bytes(&mut chave[..])
+            .map_err(|_| "Não foi possível obter uma chave aleatória segura.".to_string())?;
+        rng.try_fill_bytes(&mut nonce)
+            .map_err(|_| "Não foi possível obter um nonce aleatório seguro.".to_string())?;
+
+        let cifra = Aes256Gcm::new_from_slice(&chave[..])
+            .map_err(|_| "Não foi possível inicializar a proteção AES.".to_string())?;
+        let texto_cifrado = cifra.encrypt(Nonce::from_slice(&nonce), texto.as_bytes())
+            .map_err(|_| "Não foi possível criptografar o estado local.".to_string())?;
+
+        let chave_protegida = windows_dpapi::encrypt_data(
+            &chave[..],
+            windows_dpapi::Scope::User,
+            None,
+        ).map_err(|_| "O Windows não conseguiu proteger a chave de criptografia.".to_string())?;
+        let tamanho_chave = u32::try_from(chave_protegida.len())
+            .map_err(|_| "A chave DPAPI protegida excedeu o limite de tamanho.".to_string())?;
+
+        let mut bytes = ESTADO_MAGIC.to_vec();
+        bytes.extend_from_slice(&nonce);
+        bytes.extend_from_slice(&tamanho_chave.to_be_bytes());
+        bytes.extend_from_slice(&chave_protegida);
+        bytes.extend_from_slice(&texto_cifrado);
+
+        let temporario = path.with_extension("tmp");
+        let backup = path.with_extension("bak");
+        std::fs::write(&temporario, bytes)
+            .map_err(|_| "Falha ao gravar o novo estado protegido.".to_string())?;
+
+        if path.exists() {
+            if backup.exists() {
+                std::fs::remove_file(&backup)
+                    .map_err(|_| "Falha ao preparar a cópia de segurança do estado.".to_string())?;
+            }
+            if let Err(erro) = std::fs::rename(path, &backup) {
+                let _ = std::fs::remove_file(&temporario);
+                return Err(format!("Falha ao preservar o estado anterior: {erro}"));
+            }
+        }
+
+        if let Err(erro) = std::fs::rename(&temporario, path) {
+            if backup.exists() {
+                let _ = std::fs::rename(&backup, path);
+            }
+            let _ = std::fs::remove_file(&temporario);
+            return Err(format!("Falha ao finalizar o novo estado protegido: {erro}"));
+        }
+
+        if backup.exists() {
+            let _ = std::fs::remove_file(&backup);
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (path, texto);
+        Err("A proteção de estado está disponível somente no Windows.".into())
+    }
+}
 
 fn interpretar_volume_configurado(texto: &str) -> Option<u8> {
     let valor = texto.trim().parse::<u8>().ok()?;
