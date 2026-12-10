@@ -154,24 +154,25 @@ impl Catalogo {
             *contagens.entry(grupo.into()).or_default() += 1;
 
             let mut categorias = std::collections::HashSet::<&str>::new();
-            if let Some(padrao) = categoria_padrao(grupo) {
-                match padrao {
-                    "Filmes e Séries" => {
-                        categorias.insert("Filmes");
-                        categorias.insert("Séries");
-                    }
-                    outro => { categorias.insert(outro); }
-                }
-            }
-
             match canal.tipo {
-                TipoConteudo::Filme => { categorias.insert("Filmes"); }
-                TipoConteudo::Episodio => { categorias.insert("Séries"); }
-                TipoConteudo::MidiaNaoClassificada => { categorias.insert("Filmes e Séries"); }
-                TipoConteudo::Canal => {}
-            }
-            if categorias.contains("Filmes") || categorias.contains("Séries") {
-                categorias.insert("Filmes e Séries");
+                TipoConteudo::Filme => {
+                    categorias.insert("Filmes");
+                    categorias.insert("Filmes e Séries");
+                }
+                TipoConteudo::Episodio => {
+                    categorias.insert("Séries");
+                    categorias.insert("Filmes e Séries");
+                }
+                TipoConteudo::MidiaNaoClassificada => {
+                    categorias.insert("Filmes e Séries");
+                }
+                TipoConteudo::Canal => {
+                    if let Some(padrao) = categoria_padrao(grupo) {
+                        if !matches!(padrao, "Filmes" | "Séries" | "Filmes e Séries") {
+                            categorias.insert(padrao);
+                        }
+                    }
+                }
             }
             for categoria in categorias {
                 *contagens.entry(categoria.into()).or_default() += 1;
@@ -211,28 +212,19 @@ impl Catalogo {
         self.canais.iter().enumerate().filter_map(|(i, c)| {
             let grupo = if c.grupo.trim().is_empty() { "Outros" } else { &c.grupo };
             let categoria = categoria_padrao(grupo);
-            let texto_grupo = normalizar_busca(grupo);
-            let grupo_filmes = texto_grupo.contains("filme") || texto_grupo.contains("film")
-                || texto_grupo.contains("cinema") || texto_grupo.contains("movie");
-            let grupo_series = texto_grupo.contains("serie") || texto_grupo.contains("tv show")
-                || texto_grupo.contains("episode") || texto_grupo.contains("season");
-            let pertence_a_filmes = match c.tipo {
-                TipoConteudo::Canal => grupo_filmes,
-                TipoConteudo::Filme => true,
-                _ => false,
-            };
-            let pertence_a_series = match c.tipo {
-                TipoConteudo::Canal => grupo_series,
-                TipoConteudo::Episodio => true,
-                _ => false,
-            };
-            let e_midia = c.tipo.e_midia() || grupo_filmes || grupo_series;
+            let pertence_a_filmes = c.tipo == TipoConteudo::Filme;
+            let pertence_a_series = c.tipo == TipoConteudo::Episodio;
+            let e_midia = c.tipo.e_midia();
             let pasta_ok = match pasta {
                 "Todos os canais" => c.tipo == TipoConteudo::Canal,
                 "Filmes" => pertence_a_filmes,
                 "Séries" => pertence_a_series,
                 "Filmes e Séries" => e_midia,
-                _ => grupo == pasta || categoria == Some(pasta),
+                _ => grupo == pasta || (
+                    c.tipo == TipoConteudo::Canal
+                        && categoria == Some(pasta)
+                        && !matches!(pasta, "Filmes" | "Séries" | "Filmes e Séries")
+                ),
             };
             let busca_ok = termo.is_empty() || c.texto_busca.contains(&termo);
             (pasta_ok && busca_ok).then_some(i)
