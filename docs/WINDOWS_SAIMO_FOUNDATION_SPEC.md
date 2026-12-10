@@ -39,6 +39,9 @@ Essas pastas padrão devem continuar visíveis, inclusive com contador zero quan
 
 As categorias padrão não são um filtro que exclui grupos desconhecidos: toda categoria adicional encontrada deve ser mantida como pasta própria. A pesquisa deve localizar canais em todas as pastas, não somente na pasta aberta.
 
+- A navegação por teclado/controle remoto inclui setas, Page Up/Down, Home/End e Enter; os atalhos globais não podem interferir na digitação.
+- Configurações deve permitir escolher mpv.exe, persistir o caminho local e ajustar volume padrão; o volume muda no player ativo ou é aplicado na próxima reprodução.
+
 ## Completude do catálogo
 
 - Todos os canais válidos importados das fontes ativas devem ficar acessíveis; não usar um teto visual arbitrário de 160 itens nem exigir um botão "carregar mais" para alcançar o restante.
