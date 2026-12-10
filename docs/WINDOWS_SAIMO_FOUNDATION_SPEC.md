@@ -6,7 +6,7 @@ A tela Ao Vivo deve ser uma experiência de televisão em tela cheia. O vídeo o
 
 ## Estrutura da tela
 
-- Barra superior horizontal flutuante, semitransparente, com marca XenaTV e navegação do produto.
+- Barra superior horizontal flutuante, semitransparente, com marca XenaTV e esta navegação, nesta ordem: Buscar, Início, Ao Vivo, Eventos, Filmes e Séries, Favoritos, Jogos e Configurações. Não exibir Rádios, Apoie nem relógio.
 - Painel lateral de pastas/grupos à esquerda.
 - Painel de canais da pasta selecionada, com numeração, logo, nome, favorito e programa atual quando houver EPG.
 - Vídeo permanece visível nas áreas livres; controles aparecem por cima e podem ser ocultados.
@@ -30,6 +30,8 @@ As pastas de categoria padrão seguem a ordem de catálogo do SaimoWin:
 8. 24 Horas
 9. Variedades
 10. Adulto
+
+Essas categorias são atalhos/pastas padrão; além delas, toda categoria/grupo original encontrado nas listas deve existir como pasta própria, sem perder o nome original.
 
 Essas pastas padrão devem continuar visíveis, inclusive com contador zero quando a lista atual não tiver canais naquela categoria. Depois delas, criar automaticamente pastas para todos os grupos adicionais encontrados nas fontes do usuário, preservando os nomes dos provedores e ordenando-os de forma consistente. Entradas sem grupo/categoria vão para **Outros**.
 
