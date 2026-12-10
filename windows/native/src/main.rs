@@ -1103,7 +1103,7 @@ impl XenaTv {
                                         ui.label(RichText::new(format!("{:>3}", indice+1)).color(Self::acento()).monospace());
                                         if let Some(endereco_logo) = logo.as_deref() {
                                             if let Some(textura) = self.logo_cache.textura(endereco_logo) {
-                                                ui.add(egui::Image::new(textura).fit_to_exact_size(Vec2::new(42.0, 42.0)));
+                                                ui.add(egui::Image::new((textura.id(), Vec2::new(42.0, 42.0))).fit_to_exact_size(Vec2::new(42.0, 42.0)));
                                             } else {
                                                 self.logo_cache.solicitar(endereco_logo);
                                                 ui.allocate_ui(Vec2::new(42.0, 42.0), |ui| {
