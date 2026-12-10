@@ -3218,15 +3218,38 @@ namespace XenaTV.Windows
             }
         }
 
+        internal static CatalogItem SelectFeaturedItem(IEnumerable<CatalogItem> mediaItems, CatalogItem playingItem,
+            IDictionary<string, PlaybackProgressEntry> progress)
+        {
+            List<CatalogItem> media = (mediaItems ?? Enumerable.Empty<CatalogItem>())
+                .Where(item => item != null && (item.Type == "Movie" || item.Type == "Episode" || item.Type == "Series"))
+                .ToList();
+            if (playingItem != null && (playingItem.Type == "Movie" || playingItem.Type == "Episode"))
+            {
+                string playingKey = ChannelGuideRules.Key(playingItem);
+                CatalogItem active = media.FirstOrDefault(item => ChannelGuideRules.Key(item) == playingKey);
+                if (active != null) return active;
+            }
+            CatalogItem recentlyWatched = media
+                .Where(item => item.Type == "Movie" || item.Type == "Episode")
+                .OrderByDescending(item => {
+                    PlaybackProgressEntry entry;
+                    return progress != null && progress.TryGetValue(ChannelGuideRules.Key(item), out entry)
+                        ? entry.UpdatedUtcTicks : 0L;
+                })
+                .FirstOrDefault();
+            return recentlyWatched ?? media.FirstOrDefault(item => item.Type == "Movie")
+                ?? media.FirstOrDefault(item => item.Type == "Episode")
+                ?? media.FirstOrDefault();
+        }
+
         private void RefreshHomeDashboard()
         {
             if (_homeHost == null || _state == null || _closing) return;
             List<CatalogItem> media = (_visible ?? new List<CatalogItem>())
                 .Where(item => item != null && (item.Type == "Movie" || item.Type == "Episode" || item.Type == "Series"))
                 .ToList();
-            _homeFeaturedItem = media.FirstOrDefault(item => item.Type == "Movie")
-                ?? media.FirstOrDefault(item => item.Type == "Episode")
-                ?? media.FirstOrDefault();
+            _homeFeaturedItem = SelectFeaturedItem(media, _playingItem, _playbackProgress);
             _homeHeroTitle.Text = _homeFeaturedItem == null
                 ? "Sua próxima história começa aqui" : _homeFeaturedItem.Name ?? "Destaque da sua biblioteca";
             _homeHeroSubtitle.Text = _homeFeaturedItem == null
