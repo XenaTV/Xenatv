@@ -54,10 +54,14 @@ namespace XenaTV.Windows
     {
         public List<Source> Sources { get; set; }
         public List<CatalogItem> Items { get; set; }
+        public List<string> FavoriteItemKeys { get; set; }
+        public List<string> RecentItemKeys { get; set; }
         public AppState()
         {
             Sources = new List<Source>();
             Items = new List<CatalogItem>();
+            FavoriteItemKeys = new List<string>();
+            RecentItemKeys = new List<string>();
         }
 
         public void Normalize()
@@ -66,6 +70,10 @@ namespace XenaTV.Windows
             else Sources = Sources.Where(source => source != null).ToList();
             if (Items == null) Items = new List<CatalogItem>();
             else Items = Items.Where(item => item != null).ToList();
+            if (FavoriteItemKeys == null) FavoriteItemKeys = new List<string>();
+            else FavoriteItemKeys = FavoriteItemKeys.Where(key => !String.IsNullOrWhiteSpace(key)).Distinct(StringComparer.Ordinal).ToList();
+            if (RecentItemKeys == null) RecentItemKeys = new List<string>();
+            else RecentItemKeys = RecentItemKeys.Where(key => !String.IsNullOrWhiteSpace(key)).Distinct(StringComparer.Ordinal).Take(40).ToList();
         }
     }
 
@@ -1206,6 +1214,112 @@ namespace XenaTV.Windows
         }
     }
 
+
+    internal static class ChannelGuideRules
+    {
+        private const int MaxRecent = 40;
+
+        public static string Key(CatalogItem item)
+        {
+            if (item == null) return "";
+            return (item.SourceId ?? "") + "|" + (item.Id ?? "") + "|" + (item.Url ?? "");
+        }
+
+        public static bool IsFavorite(AppState state, CatalogItem item)
+        {
+            return state != null && state.FavoriteItemKeys != null &&
+                state.FavoriteItemKeys.Contains(Key(item));
+        }
+
+        public static void ToggleFavorite(AppState state, CatalogItem item)
+        {
+            if (state == null || item == null) return;
+            if (state.FavoriteItemKeys == null) state.FavoriteItemKeys = new List<string>();
+            string key = Key(item);
+            if (state.FavoriteItemKeys.Contains(key)) state.FavoriteItemKeys.Remove(key);
+            else state.FavoriteItemKeys.Add(key);
+        }
+
+        public static void RememberRecent(AppState state, CatalogItem item)
+        {
+            if (state == null || item == null) return;
+            if (state.RecentItemKeys == null) state.RecentItemKeys = new List<string>();
+            string key = Key(item);
+            state.RecentItemKeys.Remove(key);
+            state.RecentItemKeys.Insert(0, key);
+            if (state.RecentItemKeys.Count > MaxRecent)
+                state.RecentItemKeys.RemoveRange(MaxRecent, state.RecentItemKeys.Count - MaxRecent);
+        }
+
+        public static List<KeyValuePair<string, int>> CategoryCounts(IList<CatalogItem> channels, AppState state)
+        {
+            int total = channels == null ? 0 : channels.Count;
+            int recent = 0, favorites = 0;
+            Dictionary<string, int> groups = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            if (channels != null)
+            {
+                foreach (CatalogItem item in channels)
+                {
+                    if (item == null) continue;
+                    if (state != null && state.RecentItemKeys != null && state.RecentItemKeys.Contains(Key(item))) recent++;
+                    if (IsFavorite(state, item)) favorites++;
+                    string group = String.IsNullOrWhiteSpace(item.Category) ? "Outros" : item.Category.Trim();
+                    int count;
+                    groups.TryGetValue(group, out count);
+                    groups[group] = count + 1;
+                }
+            }
+            List<KeyValuePair<string, int>> result = new List<KeyValuePair<string, int>>();
+            result.Add(new KeyValuePair<string, int>("Todos", total));
+            result.Add(new KeyValuePair<string, int>("Recentes", recent));
+            result.Add(new KeyValuePair<string, int>("Favoritos", favorites));
+            foreach (KeyValuePair<string, int> group in groups.OrderBy(entry => entry.Key, StringComparer.OrdinalIgnoreCase))
+                result.Add(group);
+            return result;
+        }
+
+        public static List<CatalogItem> Filter(IList<CatalogItem> channels, AppState state, string category, string query)
+        {
+            List<CatalogItem> result = new List<CatalogItem>();
+            string selected = String.IsNullOrWhiteSpace(category) ? "Todos" : category.Trim();
+            string term = (query ?? "").Trim();
+            if (channels == null) return result;
+
+            foreach (CatalogItem item in channels)
+            {
+                if (item == null) continue;
+                string key = Key(item);
+                if (String.Equals(selected, "Recentes", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (state == null || state.RecentItemKeys == null || !state.RecentItemKeys.Contains(key)) continue;
+                }
+                else if (String.Equals(selected, "Favoritos", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!IsFavorite(state, item)) continue;
+                }
+                else if (!String.Equals(selected, "Todos", StringComparison.OrdinalIgnoreCase))
+                {
+                    string group = String.IsNullOrWhiteSpace(item.Category) ? "Outros" : item.Category.Trim();
+                    if (!String.Equals(group, selected, StringComparison.OrdinalIgnoreCase)) continue;
+                }
+
+                if (term.Length > 0 &&
+                    (String.IsNullOrEmpty(item.Name) || item.Name.IndexOf(term, StringComparison.OrdinalIgnoreCase) < 0) &&
+                    (String.IsNullOrEmpty(item.Category) || item.Category.IndexOf(term, StringComparison.OrdinalIgnoreCase) < 0))
+                    continue;
+                result.Add(item);
+            }
+
+            if (String.Equals(selected, "Recentes", StringComparison.OrdinalIgnoreCase) && state != null && state.RecentItemKeys != null)
+            {
+                Dictionary<string, int> order = state.RecentItemKeys.Select((key, index) => new { key, index })
+                    .ToDictionary(entry => entry.key, entry => entry.index, StringComparer.Ordinal);
+                result = result.OrderBy(item => order.ContainsKey(Key(item)) ? order[Key(item)] : Int32.MaxValue).ToList();
+            }
+            return result;
+        }
+    }
+
     internal static class LibVlcPlayer
     {
         private static IntPtr _instance;
@@ -1875,6 +1989,24 @@ namespace XenaTV.Windows
         private readonly Label _playerStatus = new Label();
         private readonly Panel _video = new Panel();
         private TableLayoutPanel _playerLayout;
+        private TableLayoutPanel _contentLayout;
+        private Panel _heroPanel;
+        private TableLayoutPanel _guideHost;
+        private FlowLayoutPanel _guideCategoryList;
+        private ListView _guideChannels;
+        private Label _guidePreviewTitle;
+        private Label _guideEpgStatus;
+        private Button _guideFavoriteButton;
+        private Button _guideLoadMoreButton;
+        private ImageList _guideImages;
+        private readonly HashSet<string> _guideLogoPending = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _guideLogoLoaded = new HashSet<string>(StringComparer.Ordinal);
+        private readonly SemaphoreSlim _guideLogoSlots = new SemaphoreSlim(2, 2);
+        private string _guideActiveCategory = "Todos";
+        private CatalogItem _guideSelectedItem;
+        private List<CatalogItem> _guideFilteredItems = new List<CatalogItem>();
+        private int _guideShown = 160;
+        private bool _guideUpdatingList;
         private Button _playPauseButton;
         private Button _fullScreenButton;
         private Form _fullScreenForm;
@@ -1922,6 +2054,7 @@ namespace XenaTV.Windows
             _playerTimer.Interval = 500;
             _playerTimer.Tick += delegate { UpdatePlayerState(); };
             _playerTimer.Start();
+            ApplySectionLayout();
         }
 
         private void BuildLayout()
@@ -1969,6 +2102,7 @@ namespace XenaTV.Windows
             body.Controls.Add(sidebar, 0, 0);
 
             TableLayoutPanel content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(22, 12, 22, 12) };
+            _contentLayout = content;
             content.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
             content.RowStyles.Add(new RowStyle(SizeType.Absolute, 140));
             // Give the video a real viewing area; the catalog remains scrollable above it.
@@ -1991,6 +2125,7 @@ namespace XenaTV.Windows
             content.Controls.Add(toolbar, 0, 0);
 
             Panel hero = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(20, 16, 31), Margin = new Padding(0, 0, 0, 7), Padding = new Padding(18, 10, 18, 10) };
+            _heroPanel = hero;
             hero.Paint += delegate(object sender, PaintEventArgs e) {
                 using (LinearGradientBrush brush = new LinearGradientBrush(hero.ClientRectangle, Color.FromArgb(43, 28, 68), Color.FromArgb(12, 34, 38), 0F))
                     e.Graphics.FillRectangle(brush, hero.ClientRectangle);
@@ -2045,6 +2180,10 @@ namespace XenaTV.Windows
             _status.Dock = DockStyle.Fill; _status.ForeColor = Color.FromArgb(151, 143, 167);
             player.Controls.Add(_status, 0, 2);
             content.Controls.Add(player, 0, 3);
+            _guideHost = BuildSmartGuide();
+            content.Controls.Add(_guideHost, 0, 2);
+            content.SetRowSpan(_guideHost, 2);
+            _guideHost.Visible = false;
             Load += delegate {
                 try { LibVlcPlayer.Initialize(_video.Handle); _playerStatus.Text = "LibVLC nativo disponível"; }
                 catch (Exception ex)
@@ -2063,6 +2202,7 @@ namespace XenaTV.Windows
                 CancelCatalogFilter();
                 if (_importCancellation != null) _importCancellation.Cancel();
                 CancelEpisodeLoad();
+                if (_guideImages != null) _guideImages.Dispose();
                 LibVlcPlayer.Dispose();
             };
         }
@@ -2170,6 +2310,357 @@ namespace XenaTV.Windows
             if (restoreFocus && !IsDisposed) Activate();
         }
 
+
+        private TableLayoutPanel BuildSmartGuide()
+        {
+            TableLayoutPanel guide = new TableLayoutPanel {
+                Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
+                BackColor = Color.FromArgb(11, 9, 17), Margin = new Padding(0, 5, 0, 0),
+                Padding = new Padding(0)
+            };
+            guide.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 22F));
+            guide.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40F));
+            guide.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38F));
+
+            Panel categories = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(17, 14, 24), Padding = new Padding(10) };
+            TableLayoutPanel categoryLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            categoryLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            categoryLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            Label categoryTitle = new Label {
+                Text = "GUIA INTELIGENTE", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Color.FromArgb(142, 211, 182), Font = new Font("Segoe UI Semibold", 9F, FontStyle.Bold)
+            };
+            _guideCategoryList = new FlowLayoutPanel {
+                Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown,
+                WrapContents = false, BackColor = Color.Transparent, Padding = new Padding(0, 5, 4, 5)
+            };
+            categoryLayout.Controls.Add(categoryTitle, 0, 0);
+            categoryLayout.Controls.Add(_guideCategoryList, 0, 1);
+            categories.Controls.Add(categoryLayout);
+            guide.Controls.Add(categories, 0, 0);
+
+            Panel channels = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(12, 10, 18), Padding = new Padding(10, 7, 10, 7) };
+            TableLayoutPanel channelLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+            channelLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            channelLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            channelLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            Label channelTitle = new Label {
+                Text = "CANAIS", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Color.FromArgb(239, 233, 247), Font = new Font("Segoe UI Semibold", 10F, FontStyle.Bold)
+            };
+            _guideImages = new ImageList { ImageSize = new Size(36, 36), ColorDepth = ColorDepth.Depth32Bit };
+            _guideChannels = new ListView {
+                Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true,
+                MultiSelect = false, HideSelection = false, HeaderStyle = ColumnHeaderStyle.Nonclickable,
+                BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(16, 13, 23),
+                ForeColor = Color.FromArgb(240, 235, 248), Font = new Font("Segoe UI", 9.5F),
+                SmallImageList = _guideImages, ShowItemToolTips = true
+            };
+            _guideChannels.Columns.Add("CANAL", 270);
+            _guideChannels.Columns.Add("GRUPO", 135);
+            _guideChannels.SelectedIndexChanged += async delegate {
+                if (_guideUpdatingList || _guideChannels.SelectedItems.Count == 0) return;
+                CatalogItem item = _guideChannels.SelectedItems[0].Tag as CatalogItem;
+                if (item == null) return;
+                _guideSelectedItem = item;
+                ChannelGuideRules.RememberRecent(_state, item);
+                PersistGuideState();
+                UpdateGuidePreview();
+                RefreshGuideCategories();
+                await PlayOrOpenSeriesAsync(item);
+            };
+            _guideChannels.DoubleClick += delegate {
+                if (_guideChannels.SelectedItems.Count > 0 && _guideChannels.SelectedItems[0].Tag is CatalogItem)
+                    ToggleFullScreen();
+            };
+            _guideLoadMoreButton = StyledButton("CARREGAR MAIS CANAIS", false);
+            _guideLoadMoreButton.Dock = DockStyle.Fill;
+            _guideLoadMoreButton.Margin = new Padding(2, 4, 2, 2);
+            _guideLoadMoreButton.Click += delegate { _guideShown += 120; RefreshSmartGuide(); };
+            channelLayout.Controls.Add(channelTitle, 0, 0);
+            channelLayout.Controls.Add(_guideChannels, 0, 1);
+            channelLayout.Controls.Add(_guideLoadMoreButton, 0, 2);
+            channels.Controls.Add(channelLayout);
+            guide.Controls.Add(channels, 1, 0);
+
+            Panel preview = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(8, 7, 12), Padding = new Padding(9) };
+            TableLayoutPanel previewLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
+            previewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            previewLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            previewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
+            previewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            _guidePreviewTitle = new Label {
+                Text = "PRÉVIA DO CANAL", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Color.FromArgb(239, 233, 247), Font = new Font("Segoe UI Semibold", 10.5F, FontStyle.Bold)
+            };
+            // Move the same LibVLC player surface here; its HWND remains stable while
+            // switching between the smart guide, normal catalog layout and fullscreen.
+            previewLayout.Controls.Add(_guidePreviewTitle, 0, 0);
+            previewLayout.Controls.Add(_playerLayout, 0, 1);
+            _guideFavoriteButton = StyledButton("☆ FAVORITAR", false);
+            _guideFavoriteButton.Dock = DockStyle.Fill;
+            _guideFavoriteButton.Click += delegate {
+                if (_guideSelectedItem == null) return;
+                ChannelGuideRules.ToggleFavorite(_state, _guideSelectedItem);
+                PersistGuideState();
+                UpdateGuidePreview();
+                RefreshSmartGuide();
+            };
+            previewLayout.Controls.Add(_guideFavoriteButton, 0, 2);
+            _guideEpgStatus = new Label {
+                Text = "Programação: indisponível sem dados EPG da fonte.",
+                Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Color.FromArgb(153, 144, 169), Font = new Font("Segoe UI", 8.5F)
+            };
+            previewLayout.Controls.Add(_guideEpgStatus, 0, 3);
+            preview.Controls.Add(previewLayout);
+            guide.Controls.Add(preview, 2, 0);
+
+            return guide;
+        }
+
+        private void ApplySectionLayout()
+        {
+            bool liveGuide = String.Equals(_section, "Live", StringComparison.Ordinal);
+            if (_heroPanel != null) _heroPanel.Visible = !liveGuide;
+            if (_contentLayout != null && _contentLayout.RowStyles.Count > 1)
+                _contentLayout.RowStyles[1].Height = liveGuide ? 0F : 140F;
+
+            if (_guideHost != null) _guideHost.Visible = liveGuide;
+            if (_grid != null) _grid.Visible = !liveGuide;
+            if (_category != null) _category.Visible = !liveGuide;
+
+            if (_contentLayout != null && _playerLayout != null && !liveGuide)
+            {
+                if (!Object.ReferenceEquals(_playerLayout.Parent, _contentLayout))
+                    _contentLayout.Controls.Add(_playerLayout, 0, 3);
+                _contentLayout.SetRowSpan(_playerLayout, 1);
+                _playerLayout.Visible = true;
+            }
+            if (liveGuide && _guideHost != null) _guideHost.BringToFront();
+            if (_guideHost != null && !_guideHost.Visible && _grid != null) _grid.BringToFront();
+        }
+
+        private void RefreshSmartGuide()
+        {
+            if (_section != "Live" || _guideChannels == null || _state == null) return;
+            List<CatalogItem> liveItems = CatalogView.Filter(_state.Items, "Live", "", "", CancellationToken.None);
+            List<KeyValuePair<string, int>> categoryCounts = ChannelGuideRules.CategoryCounts(liveItems, _state);
+            bool categoryExists = categoryCounts.Any(pair => String.Equals(pair.Key, _guideActiveCategory, StringComparison.OrdinalIgnoreCase));
+            if (!categoryExists) _guideActiveCategory = "Todos";
+            RefreshGuideCategories(categoryCounts);
+
+            _guideFilteredItems = ChannelGuideRules.Filter(liveItems, _state, _guideActiveCategory, _search.Text);
+            _guideUpdatingList = true;
+            _guideChannels.BeginUpdate();
+            _guideChannels.Items.Clear();
+            int show = Math.Min(_guideShown, _guideFilteredItems.Count);
+            for (int i = 0; i < show; i++)
+            {
+                CatalogItem item = _guideFilteredItems[i];
+                string imageKey = GuideImageKey(item);
+                if (!_guideImages.Images.ContainsKey(imageKey))
+                    _guideImages.Images.Add(imageKey, CreateGuidePlaceholder(item.Name));
+                ListViewItem row = new ListViewItem(item.Name ?? "Canal sem nome") {
+                    Tag = item, ImageKey = imageKey, ToolTipText = String.IsNullOrWhiteSpace(item.Category) ? "Sem categoria" : item.Category
+                };
+                row.SubItems.Add(String.IsNullOrWhiteSpace(item.Category) ? "Outros" : item.Category);
+                _guideChannels.Items.Add(row);
+                if (!String.IsNullOrWhiteSpace(item.Logo)) LoadGuideLogoAsync(item, imageKey);
+            }
+            if (show > 0 && _guideSelectedItem != null)
+            {
+                string selectedKey = ChannelGuideRules.Key(_guideSelectedItem);
+                foreach (ListViewItem row in _guideChannels.Items)
+                {
+                    CatalogItem rowItem = row.Tag as CatalogItem;
+                    if (rowItem != null && ChannelGuideRules.Key(rowItem) == selectedKey)
+                    {
+                        row.Selected = true;
+                        row.Focused = true;
+                        break;
+                    }
+                }
+            }
+            _guideChannels.EndUpdate();
+            _guideUpdatingList = false;
+            _guideLoadMoreButton.Visible = _guideFilteredItems.Count > show;
+            _guideLoadMoreButton.Text = _guideFilteredItems.Count > show
+                ? "MOSTRAR MAIS  (" + (_guideFilteredItems.Count - show).ToString("N0") + ")"
+                : "FIM DA LISTA";
+            if (_guideSelectedItem == null && _guideFilteredItems.Count > 0) UpdateGuidePreview();
+        }
+
+        private void RefreshGuideCategories()
+        {
+            List<CatalogItem> liveItems = CatalogView.Filter(_state.Items, "Live", "", "", CancellationToken.None);
+            RefreshGuideCategories(ChannelGuideRules.CategoryCounts(liveItems, _state));
+        }
+
+        private void RefreshGuideCategories(List<KeyValuePair<string, int>> counts)
+        {
+            if (_guideCategoryList == null) return;
+            _guideCategoryList.SuspendLayout();
+            _guideCategoryList.Controls.Clear();
+            foreach (KeyValuePair<string, int> pair in counts)
+            {
+                string category = pair.Key;
+                bool selected = String.Equals(category, _guideActiveCategory, StringComparison.OrdinalIgnoreCase);
+                Button button = StyledButton(category + "    " + pair.Value.ToString("N0"), selected);
+                button.Width = Math.Max(135, _guideCategoryList.ClientSize.Width - 28);
+                button.Height = 43;
+                button.TextAlign = ContentAlignment.MiddleLeft;
+                button.Padding = new Padding(12, 0, 3, 0);
+                button.Click += delegate {
+                    _guideActiveCategory = category;
+                    _guideShown = 160;
+                    RefreshSmartGuide();
+                };
+                _guideCategoryList.Controls.Add(button);
+            }
+            _guideCategoryList.ResumeLayout();
+        }
+
+        private void UpdateGuidePreview()
+        {
+            if (_guidePreviewTitle == null || _guideFavoriteButton == null) return;
+            if (_guideSelectedItem == null)
+            {
+                _guidePreviewTitle.Text = "PRÉVIA DO CANAL";
+                _guideFavoriteButton.Text = "☆ FAVORITAR";
+                _guideEpgStatus.Text = "Selecione um canal para assistir. A programação depende de dados EPG da fonte.";
+                return;
+            }
+            _guidePreviewTitle.Text = _guideSelectedItem.Name ?? "Canal selecionado";
+            _guideFavoriteButton.Text = ChannelGuideRules.IsFavorite(_state, _guideSelectedItem)
+                ? "★ REMOVER DOS FAVORITOS" : "☆ ADICIONAR AOS FAVORITOS";
+            _guideEpgStatus.Text = "Categoria: " +
+                (String.IsNullOrWhiteSpace(_guideSelectedItem.Category) ? "Outros" : _guideSelectedItem.Category) +
+                "  ·  Programação: indisponível sem dados EPG da fonte.";
+        }
+
+        private void PersistGuideState()
+        {
+            if (_state == null || _closing) return;
+            AppState snapshot = new AppState {
+                Sources = _state.Sources.ToList(),
+                Items = _state.Items.ToList(),
+                FavoriteItemKeys = (_state.FavoriteItemKeys ?? new List<string>()).ToList(),
+                RecentItemKeys = (_state.RecentItemKeys ?? new List<string>()).ToList()
+            };
+            Task.Run(() => {
+                try { AppStore.Save(snapshot); }
+                catch (Exception ex) { AppDiagnostics.Write("guide-state-save", ex); }
+            });
+        }
+
+        private string GuideImageKey(CatalogItem item)
+        {
+            string source = String.IsNullOrWhiteSpace(item == null ? null : item.Logo)
+                ? ChannelGuideRules.Key(item) : item.Logo.Trim();
+            using (SHA256 sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(source))).Replace("-", "").Substring(0, 24);
+        }
+
+        private Image CreateGuidePlaceholder(string name)
+        {
+            Bitmap bitmap = new Bitmap(36, 36, PixelFormat.Format32bppPArgb);
+            using (Graphics graphics = Graphics.FromImage(bitmap))
+            using (LinearGradientBrush fill = new LinearGradientBrush(new Rectangle(0, 0, 36, 36),
+                Color.FromArgb(68, 47, 93), Color.FromArgb(24, 62, 57), 45F))
+            using (Font font = new Font("Segoe UI Semibold", 13F, FontStyle.Bold))
+            using (SolidBrush text = new SolidBrush(Color.FromArgb(239, 230, 255)))
+            {
+                graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                graphics.FillEllipse(fill, 1, 1, 34, 34);
+                string initial = String.IsNullOrWhiteSpace(name) ? "?" : name.Trim().Substring(0, 1).ToUpperInvariant();
+                SizeF size = graphics.MeasureString(initial, font);
+                graphics.DrawString(initial, font, text, (36 - size.Width) / 2F, (36 - size.Height) / 2F);
+            }
+            return bitmap;
+        }
+
+        private void LoadGuideLogoAsync(CatalogItem item, string imageKey)
+        {
+            string url = (item == null ? "" : item.Logo ?? "").Trim();
+            if (url.Length == 0 || _guideLogoLoaded.Contains(url) || !_guideLogoPending.Add(url)) return;
+            Task.Run(() => {
+                Image thumbnail = null;
+                bool slot = false;
+                try
+                {
+                    slot = _guideLogoSlots.Wait(5000);
+                    if (!slot) return;
+                    Uri uri;
+                    if (!Uri.TryCreate(url, UriKind.Absolute, out uri) ||
+                        (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)) return;
+                    HttpWebRequest request = (HttpWebRequest)WebRequest.Create(uri);
+                    request.Method = "GET"; request.Timeout = 5000; request.ReadWriteTimeout = 5000;
+                    request.AllowAutoRedirect = true; request.UserAgent = "XenaTV-Windows/0.1";
+                    using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                    {
+                        if (response.StatusCode != HttpStatusCode.OK || String.IsNullOrEmpty(response.ContentType) ||
+                            !response.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ||
+                            response.ContentLength > 2 * 1024 * 1024) return;
+                        using (Stream input = response.GetResponseStream())
+                        using (MemoryStream output = new MemoryStream())
+                        {
+                            byte[] buffer = new byte[8192]; int total = 0, read;
+                            while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                            {
+                                total += read;
+                                if (total > 2 * 1024 * 1024) return;
+                                output.Write(buffer, 0, read);
+                            }
+                            output.Position = 0;
+                            using (Image decoded = Image.FromStream(output))
+                            {
+                                if (decoded.Width <= 0 || decoded.Height <= 0 || decoded.Width > 4000 ||
+                                    decoded.Height > 4000 || (long)decoded.Width * decoded.Height > 6000000L) return;
+                                Bitmap small = new Bitmap(36, 36, PixelFormat.Format32bppPArgb);
+                                using (Graphics graphics = Graphics.FromImage(small))
+                                {
+                                    graphics.Clear(Color.FromArgb(26, 22, 35));
+                                    graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                                    float scale = Math.Min(32F / decoded.Width, 32F / decoded.Height);
+                                    int width = Math.Max(1, (int)(decoded.Width * scale));
+                                    int height = Math.Max(1, (int)(decoded.Height * scale));
+                                    graphics.DrawImage(decoded, new Rectangle((36 - width) / 2, (36 - height) / 2, width, height));
+                                }
+                                thumbnail = small;
+                            }
+                        }
+                    }
+                }
+                catch { }
+                finally
+                {
+                    if (slot) _guideLogoSlots.Release();
+                    if (!IsDisposed && IsHandleCreated)
+                    {
+                        try
+                        {
+                            BeginInvoke((Action)delegate {
+                                _guideLogoPending.Remove(url);
+                                if (thumbnail != null && _guideImages != null && !_guideImages.IsDisposed)
+                                {
+                                    if (!_guideImages.Images.ContainsKey(imageKey))
+                                        _guideImages.Images.Add(imageKey, thumbnail);
+                                    else
+                                        thumbnail.Dispose();
+                                    _guideLogoLoaded.Add(url);
+                                    if (_guideChannels != null) _guideChannels.Invalidate();
+                                }
+                                else if (thumbnail != null) thumbnail.Dispose();
+                            });
+                        }
+                        catch { if (thumbnail != null) thumbnail.Dispose(); }
+                    }
+                    else if (thumbnail != null) thumbnail.Dispose();
+                }
+            });
+        }
+
         private async Task LoadStateAsync()
         {
             try
@@ -2179,6 +2670,7 @@ namespace XenaTV.Windows
                 _state = loaded ?? new AppState();
                 _state.Normalize();
                 _stateLoading = false;
+                ApplySectionLayout();
                 SetImportControls(true);
                 _status.Text = _state.Items.Count == 0
                     ? "Pronto. Adicione uma playlist M3U ou uma fonte Xtream."
@@ -2206,7 +2698,7 @@ namespace XenaTV.Windows
             button.Width = 198; button.TextAlign = ContentAlignment.MiddleLeft; button.Padding = new Padding(14, 0, 4, 0); button.Click += delegate {
                 CancelEpisodeLoad();
                 _focusedSeriesSourceId = null; _focusedSeriesId = null;
-                _section = key; _sectionTitle.Text = caption; UpdateNavigationSelection(); RefreshCatalogAsync(true);
+                _section = key; _sectionTitle.Text = caption; UpdateNavigationSelection(); ApplySectionLayout(); RefreshCatalogAsync(true);
             };
             nav.Controls.Add(button);
         }
@@ -2295,6 +2787,7 @@ namespace XenaTV.Windows
                 _visible = task.Result.Items;
                 _grid.Items = _visible;
                 UpdateHero();
+                if (_section == "Live") RefreshSmartGuide();
                 _status.Text = _visible.Count == 0
                     ? "Sem conteúdo nesta área. Importe uma fonte M3U ou Xtream para começar."
                     : _visible.Count.ToString("N0") + " itens · busca e filtro aplicados localmente";
@@ -3011,6 +3504,26 @@ namespace XenaTV.Windows
                     "troca de seção preserva a categoria usando o nome canônico", ref failures);
                 Check(CatalogView.ResolveCategory(new[] { "Ação", "Drama" }, "drama") == "Drama",
                     "troca de seção conserva categoria válida sem diferenciar maiúsculas", ref failures);
+                CatalogItem guideOne = new CatalogItem { Id = "channel-1", SourceId = "src-a", Name = "Canal Notícias", Type = "Live", Category = "Notícias", Url = "https://example.test/live/1" };
+                CatalogItem guideTwo = new CatalogItem { Id = "channel-2", SourceId = "src-a", Name = "Canal Esportes", Type = "Live", Category = "Esportes", Url = "https://example.test/live/2" };
+                AppState guideState = new AppState();
+                ChannelGuideRules.ToggleFavorite(guideState, guideOne);
+                ChannelGuideRules.RememberRecent(guideState, guideTwo);
+                ChannelGuideRules.RememberRecent(guideState, guideOne);
+                Check(ChannelGuideRules.IsFavorite(guideState, guideOne) &&
+                    ChannelGuideRules.Filter(new[] { guideOne, guideTwo }, guideState, "Favoritos", "").Count == 1,
+                    "guia inteligente filtra e persiste favoritos por fonte/canal", ref failures);
+                Check(ChannelGuideRules.Filter(new[] { guideOne, guideTwo }, guideState, "Recentes", "").FirstOrDefault() == guideOne,
+                    "guia inteligente ordena canais recentes pelo último acesso", ref failures);
+                List<KeyValuePair<string, int>> guideCounts = ChannelGuideRules.CategoryCounts(new[] { guideOne, guideTwo }, guideState);
+                Check(guideCounts.Any(pair => pair.Key == "Todos" && pair.Value == 2) &&
+                    guideCounts.Any(pair => pair.Key == "Recentes" && pair.Value == 2) &&
+                    guideCounts.Any(pair => pair.Key == "Favoritos" && pair.Value == 1) &&
+                    guideCounts.Any(pair => pair.Key == "Notícias" && pair.Value == 1),
+                    "guia inteligente conta Todos, Recentes, Favoritos e grupos reais", ref failures);
+                ChannelGuideRules.ToggleFavorite(guideState, guideOne);
+                Check(!ChannelGuideRules.IsFavorite(guideState, guideOne),
+                    "guia inteligente remove favorito sem alterar item do catálogo", ref failures);
                 bool cancellationObserved = false;
                 using (CancellationTokenSource cancelled = new CancellationTokenSource())
                 {
