@@ -30,13 +30,12 @@ impl Catalogo {
                 continue;
             }
 
-            if line.starts_with("#EXTINF:") || line.starts_with("#extinf:") {
+            if line.starts_with_tag("#EXTINF") {
                 info_pendente = Some(line.to_string());
-                grupo_extgrp = None;
                 continue;
             }
 
-            if let Some(valor) = line.strip_prefix("#EXTGRP:").or_else(|| line.strip_prefix("#extgrp:")) {
+            if let Some(valor) = valor_tag(line, "#EXTGRP") {
                 let valor = valor.trim();
                 if !valor.is_empty() {
                     grupo_extgrp = Some(valor.to_string());
@@ -55,13 +54,14 @@ impl Catalogo {
                     nome_exibicao
                 } else {
                     atributos.get("tvg-name").cloned().filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| "Canal sem nome".into())
+                        .unwrap_or_else(|| nome_de_url(line).unwrap_or_else(|| "Canal sem nome".into()))
                 };
 
+                let grupo_ext = grupo_extgrp.take();
                 let grupo = atributos.get("group-title")
                     .filter(|s| !s.trim().is_empty())
                     .cloned()
-                    .or_else(|| grupo_extgrp.take())
+                    .or(grupo_ext)
                     .unwrap_or_else(|| "Outros".into());
 
                 let logo = atributos.get("tvg-logo")
@@ -74,8 +74,18 @@ impl Catalogo {
                     logo,
                     url: line.to_string(),
                 });
+            } else if parece_url_de_stream(line) {
+                // Algumas listas entregam URLs sem EXTINF. Preservamos esses itens
+                // em vez de descartá-los silenciosamente.
+                canais.push(Canal {
+                    nome: nome_de_url(line).unwrap_or_else(|| format!("Canal sem nome {}", canais.len() + 1)),
+                    grupo: grupo_extgrp.take().unwrap_or_else(|| "Outros".into()),
+                    logo: None,
+                    url: line.to_string(),
+                });
+            } else {
+                grupo_extgrp = None;
             }
-            grupo_extgrp = None;
         }
 
         Self { canais }
@@ -125,6 +135,35 @@ impl Catalogo {
             (pasta_ok && busca_ok).then_some(i)
         }).collect()
     }
+}
+
+/// Confere a tag inicial sem diferenciar maiúsculas/minúsculas.
+trait StartsWithTag {
+    fn starts_with_tag(&self, tag: &str) -> bool;
+}
+
+impl StartsWithTag for str {
+    fn starts_with_tag(&self, tag: &str) -> bool {
+        valor_tag(self, tag).is_some()
+    }
+}
+
+fn valor_tag<'a>(line: &'a str, tag: &str) -> Option<&'a str> {
+    let (prefixo, valor) = line.split_once(':')?;
+    prefixo.eq_ignore_ascii_case(tag).then_some(valor)
+}
+
+fn parece_url_de_stream(line: &str) -> bool {
+    let Some((esquema, destino)) = line.split_once("://") else { return false; };
+    !esquema.is_empty() && !destino.trim().is_empty()
+}
+
+fn nome_de_url(url: &str) -> Option<String> {
+    let sem_query = url.split(['?', '#']).next().unwrap_or(url);
+    let ultimo = sem_query.trim_end_matches('/').rsplit('/').next()?.trim();
+    if ultimo.is_empty() { return None; }
+    let nome = ultimo.rsplit_once('.').map(|(base, _)| base).unwrap_or(ultimo);
+    (!nome.is_empty()).then(|| nome.replace(['_', '-'], " "))
 }
 
 /// Divide a linha EXTINF na primeira vírgula que esteja fora de aspas.
@@ -283,6 +322,24 @@ mod tests {
         assert_eq!(catalogo.filtrar("Filmes", "").len(), 1);
         assert_eq!(catalogo.filtrar("Séries", "").len(), 1);
         assert_eq!(catalogo.filtrar("Filmes e Séries", "").len(), 2);
+    }
+
+    #[test]
+    fn aceita_tags_sem_diferenciar_maiusculas_e_minusculas() {
+        let m3u = "#extm3u\n#extinf:-1 tvg-name=\"Canal de teste\"\n#extgrp:Notícias locais\nhttps://video.invalid/teste\n";
+        let catalogo = Catalogo::from_m3u(m3u);
+        assert_eq!(catalogo.canais.len(), 1);
+        assert_eq!(catalogo.canais[0].nome, "Canal de teste");
+        assert_eq!(catalogo.canais[0].grupo, "Notícias locais");
+    }
+
+    #[test]
+    fn nao_descarta_url_de_stream_sem_extinf() {
+        let m3u = "#EXTM3U\nhttps://cdn.invalid/meu_canal.m3u8?token=abc\n";
+        let catalogo = Catalogo::from_m3u(m3u);
+        assert_eq!(catalogo.canais.len(), 1);
+        assert_eq!(catalogo.canais[0].nome, "meu canal");
+        assert_eq!(catalogo.canais[0].grupo, "Outros");
     }
 
     #[test]
