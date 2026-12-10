@@ -1607,6 +1607,7 @@ namespace XenaTV.Windows
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new Size(1000, 700);
             Size = new Size(1440, 900);
+            WindowState = FormWindowState.Maximized;
             BackColor = Color.FromArgb(9, 8, 18);
             ForeColor = Color.FromArgb(245, 241, 250);
             Font = new Font("Segoe UI", 10F);
@@ -1625,19 +1626,19 @@ namespace XenaTV.Windows
         private void BuildLayout()
         {
             TableLayoutPanel root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = BackColor };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Controls.Add(root);
 
-            Panel header = new Panel { Dock = DockStyle.Fill, Padding = new Padding(22, 13, 22, 10) };
+            Panel header = new Panel { Dock = DockStyle.Fill, Padding = new Padding(22, 9, 22, 8) };
             header.Paint += delegate(object sender, PaintEventArgs e) {
                 using (LinearGradientBrush brush = new LinearGradientBrush(header.ClientRectangle,
                     Color.FromArgb(42, 27, 70), Color.FromArgb(14, 28, 30), 0F))
                     e.Graphics.FillRectangle(brush, header.ClientRectangle);
                 using (Pen pen = new Pen(Color.FromArgb(72, 75, 70, 104))) e.Graphics.DrawLine(pen, 0, header.Height - 1, header.Width, header.Height - 1);
             };
-            Label brand = new Label { Text = "XenaTV", AutoSize = true, Font = new Font("Segoe UI Semibold", 26F, FontStyle.Bold), ForeColor = Color.FromArgb(220, 193, 255), Location = new Point(22, 10) };
-            Label subtitle = new Label { Text = "SUA CENTRAL DE ENTRETENIMENTO", AutoSize = true, Font = new Font("Segoe UI", 8.5F, FontStyle.Bold), ForeColor = Color.FromArgb(134, 211, 175), Location = new Point(190, 33) };
+            Label brand = new Label { Text = "XenaTV", AutoSize = true, Font = new Font("Segoe UI Semibold", 25F, FontStyle.Bold), ForeColor = Color.FromArgb(229, 211, 255), Location = new Point(22, 7) };
+            Label subtitle = new Label { Text = "SUA CENTRAL DE ENTRETENIMENTO", AutoSize = true, Font = new Font("Segoe UI", 8F, FontStyle.Bold), ForeColor = Color.FromArgb(143, 207, 180), Location = new Point(185, 29) };
             header.Controls.Add(brand); header.Controls.Add(subtitle);
             root.Controls.Add(header, 0, 0);
 
@@ -1660,11 +1661,11 @@ namespace XenaTV.Windows
             sidebar.Controls.Add(sidebarNote);
             body.Controls.Add(sidebar, 0, 0);
 
-            TableLayoutPanel content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(20, 14, 20, 14) };
-            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 100));
-            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 146));
-            content.RowStyles.Add(new RowStyle(SizeType.Percent, 58));
-            content.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
+            TableLayoutPanel content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(22, 12, 22, 12) };
+            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
+            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 116));
+            content.RowStyles.Add(new RowStyle(SizeType.Percent, 43));
+            content.RowStyles.Add(new RowStyle(SizeType.Percent, 57));
             body.Controls.Add(content, 1, 0);
 
             FlowLayoutPanel toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 5, 0, 4) };
@@ -1681,15 +1682,15 @@ namespace XenaTV.Windows
             toolbar.Controls.Add(_sectionTitle); toolbar.Controls.Add(_search); toolbar.Controls.Add(_category); toolbar.Controls.Add(addFile); toolbar.Controls.Add(addUrl); toolbar.Controls.Add(addXtream); toolbar.Controls.Add(_cancelImportButton);
             content.Controls.Add(toolbar, 0, 0);
 
-            Panel hero = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(20, 16, 31), Margin = new Padding(0, 0, 0, 8), Padding = new Padding(18, 14, 18, 14) };
+            Panel hero = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(20, 16, 31), Margin = new Padding(0, 0, 0, 7), Padding = new Padding(18, 10, 18, 10) };
             hero.Paint += delegate(object sender, PaintEventArgs e) {
                 using (LinearGradientBrush brush = new LinearGradientBrush(hero.ClientRectangle, Color.FromArgb(43, 28, 68), Color.FromArgb(12, 34, 38), 0F))
                     e.Graphics.FillRectangle(brush, hero.ClientRectangle);
                 using (Pen line = new Pen(Color.FromArgb(75, 146, 112, 188))) e.Graphics.DrawRectangle(line, 0, 0, hero.Width - 1, hero.Height - 1);
             };
-            Label eyebrow = new Label { Text = "XENATV · SUA CENTRAL DE ENTRETENIMENTO", AutoSize = true, ForeColor = Color.FromArgb(124, 218, 183), Font = new Font("Segoe UI", 8F, FontStyle.Bold), Location = new Point(18, 20) };
-            _heroTitle.AutoSize = false; _heroTitle.Location = new Point(18, 44); _heroTitle.Size = new Size(520, 36); _heroTitle.Font = new Font("Segoe UI Semibold", 18F, FontStyle.Bold); _heroTitle.ForeColor = Color.FromArgb(244, 238, 252); _heroTitle.Text = "Sua próxima história começa aqui";
-            _heroSubtitle.AutoSize = false; _heroSubtitle.Location = new Point(20, 83); _heroSubtitle.Size = new Size(520, 38); _heroSubtitle.Font = new Font("Segoe UI", 9.5F); _heroSubtitle.ForeColor = Color.FromArgb(185, 174, 204); _heroSubtitle.Text = "Importe uma fonte para carregar seu catálogo.";
+            Label eyebrow = new Label { Text = "XENATV  /  ENTRETENIMENTO PARA VOCÊ", AutoSize = true, ForeColor = Color.FromArgb(135, 211, 181), Font = new Font("Segoe UI", 7.8F, FontStyle.Bold), Location = new Point(18, 13) };
+            _heroTitle.AutoSize = false; _heroTitle.Location = new Point(18, 34); _heroTitle.Size = new Size(520, 34); _heroTitle.Font = new Font("Segoe UI Semibold", 17F, FontStyle.Bold); _heroTitle.ForeColor = Color.FromArgb(244, 238, 252); _heroTitle.Text = "Sua próxima história começa aqui";
+            _heroSubtitle.AutoSize = false; _heroSubtitle.Location = new Point(20, 71); _heroSubtitle.Size = new Size(520, 30); _heroSubtitle.Font = new Font("Segoe UI", 9.5F); _heroSubtitle.ForeColor = Color.FromArgb(185, 174, 204); _heroSubtitle.Text = "Importe uma fonte para carregar seu catálogo.";
             hero.Controls.Add(eyebrow); hero.Controls.Add(_heroTitle); hero.Controls.Add(_heroSubtitle);
             PictureBox banner = new PictureBox { Dock = DockStyle.Right, Width = 405, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Transparent, TabStop = false };
             try { banner.Image = Image.FromFile(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", "xenatv-cosmic-banner.jpg")); }
@@ -1709,8 +1710,8 @@ namespace XenaTV.Windows
             _grid.ItemReclassifyRequested += async delegate(CatalogItem item, string type) { await ReclassifyItemAsync(item, type); };
             content.Controls.Add(_grid, 0, 2);
 
-            TableLayoutPanel player = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Color.FromArgb(5, 5, 8), Margin = new Padding(0, 12, 0, 0) };
-            player.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); player.RowStyles.Add(new RowStyle(SizeType.Absolute, 48)); player.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            TableLayoutPanel player = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Color.FromArgb(5, 5, 8), Margin = new Padding(0, 9, 0, 0), Padding = new Padding(1) };
+            player.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); player.RowStyles.Add(new RowStyle(SizeType.Absolute, 46)); player.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
             _video.Dock = DockStyle.Fill; _video.BackColor = Color.Black;
             player.Controls.Add(_video, 0, 0);
             FlowLayoutPanel controls = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(18, 16, 25), Padding = new Padding(8, 6, 8, 5), WrapContents = false };
