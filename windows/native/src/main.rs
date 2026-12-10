@@ -17,6 +17,11 @@ type ResultadoImportacao = (catalogo::Catalogo, Vec<(String, usize)>, usize, Str
 
 const ESTADO_MAGIC: &[u8] = b"XENATV-DPAPI-1\0";
 
+fn interpretar_volume_configurado(texto: &str) -> Option<u8> {
+    let valor = texto.trim().parse::<u8>().ok()?;
+    (valor <= 100).then_some(valor)
+}
+
 fn ler_arquivo_estado(path: &std::path::Path) -> Result<String, String> {
     let bytes = std::fs::read(path)
         .map_err(|_| "Não foi possível ler o arquivo de estado protegido.".to_string())?;
@@ -196,9 +201,9 @@ impl XenaTv {
 
     fn carregar_config_volume(&mut self) {
         if let Ok(texto) = std::fs::read_to_string(Self::caminho_config_volume()) {
-            match texto.trim().parse::<u8>() {
-                Ok(valor) if valor <= 100 => self.volume = valor as f32,
-                _ => self.status = "O volume salvo era inválido; usando o padrão de 85%.".into(),
+            match interpretar_volume_configurado(&texto) {
+                Some(valor) => self.volume = valor as f32,
+                None => self.status = "O volume salvo era inválido; usando o padrão de 85%.".into(),
             }
         }
     }
@@ -1143,3 +1148,18 @@ mod dpapi_tests {
     }
 }
 
+
+#[cfg(test)]
+mod volume_config_tests {
+    use super::interpretar_volume_configurado;
+
+    #[test]
+    fn aceita_volume_valido_e_rejeita_valores_invalidos() {
+        assert_eq!(interpretar_volume_configurado("0"), Some(0));
+        assert_eq!(interpretar_volume_configurado("85\n"), Some(85));
+        assert_eq!(interpretar_volume_configurado("100"), Some(100));
+        assert_eq!(interpretar_volume_configurado("101"), None);
+        assert_eq!(interpretar_volume_configurado("-1"), None);
+        assert_eq!(interpretar_volume_configurado("alto"), None);
+    }
+}
