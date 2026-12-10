@@ -3900,10 +3900,13 @@ namespace XenaTV.Windows
                 string category = pair.Key;
                 bool selected = String.Equals(category, _guideActiveCategory, StringComparison.OrdinalIgnoreCase);
                 Button button = StyledButton(category + "    " + pair.Value.ToString("N0"), selected);
-                button.Width = Math.Max(135, _guideCategoryList.ClientSize.Width - 28);
-                button.Height = 43;
+                button.Width = Math.Max(92, _guideCategoryList.ClientSize.Width - 10);
+                button.Height = 39;
+                button.Font = new Font("Segoe UI", 7.4F, FontStyle.Bold);
+                button.AutoEllipsis = true;
                 button.TextAlign = ContentAlignment.MiddleLeft;
-                button.Padding = new Padding(12, 0, 3, 0);
+                button.Padding = new Padding(7, 0, 2, 0);
+                button.ToolTipText = category;
                 button.Click += delegate {
                     _guideActiveCategory = category;
                     _guideShown = 160;
