@@ -1,3 +1,17 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TipoConteudo {
+    Canal,
+    Filme,
+    Episodio,
+    MidiaNaoClassificada,
+}
+
+impl TipoConteudo {
+    pub fn e_midia(self) -> bool {
+        self != Self::Canal
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Canal {
     pub nome: String,
@@ -5,6 +19,7 @@ pub struct Canal {
     pub logo: Option<String>,
     pub url: String,
     pub texto_busca: String,
+    pub tipo: TipoConteudo,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -70,12 +85,14 @@ impl Catalogo {
                     .cloned();
 
                 let texto_busca = format!("{} {}", normalizar_busca(&nome), normalizar_busca(&grupo));
+                let tipo = classificar_conteudo(&nome, &grupo, line, &atributos);
                 canais.push(Canal {
                     nome,
                     grupo,
                     logo,
                     url: line.to_string(),
                     texto_busca,
+                    tipo,
                 });
             } else if parece_url_de_stream(line) {
                 // Algumas listas entregam URLs sem EXTINF. Preservamos esses itens
@@ -83,12 +100,14 @@ impl Catalogo {
                 let nome = nome_de_url(line).unwrap_or_else(|| format!("Canal sem nome {}", canais.len() + 1));
                 let grupo = grupo_extgrp.take().unwrap_or_else(|| "Outros".into());
                 let texto_busca = format!("{} {}", normalizar_busca(&nome), normalizar_busca(&grupo));
+                let tipo = classificar_conteudo(&nome, &grupo, line, &std::collections::HashMap::new());
                 canais.push(Canal {
                     nome,
                     grupo,
                     logo: None,
                     url: line.to_string(),
                     texto_busca,
+                    tipo,
                 });
             } else {
                 grupo_extgrp = None;
@@ -114,16 +133,28 @@ impl Catalogo {
             let grupo = if canal.grupo.trim().is_empty() { "Outros" } else { &canal.grupo };
             *contagens.entry(grupo.into()).or_default() += 1;
 
+            let mut categorias = std::collections::HashSet::<&str>::new();
             if let Some(padrao) = categoria_padrao(grupo) {
-                if padrao != grupo {
-                    *contagens.entry(padrao.into()).or_default() += 1;
+                match padrao {
+                    "Filmes e Séries" => {
+                        categorias.insert("Filmes");
+                        categorias.insert("Séries");
+                    }
+                    outro => { categorias.insert(outro); }
                 }
-                if padrao == "Filmes" || padrao == "Séries" {
-                    *contagens.entry("Filmes e Séries".into()).or_default() += 1;
-                } else if padrao == "Filmes e Séries" {
-                    *contagens.entry("Filmes".into()).or_default() += 1;
-                    *contagens.entry("Séries".into()).or_default() += 1;
-                }
+            }
+
+            match canal.tipo {
+                TipoConteudo::Filme => { categorias.insert("Filmes"); }
+                TipoConteudo::Episodio => { categorias.insert("Séries"); }
+                TipoConteudo::MidiaNaoClassificada => { categorias.insert("Filmes e Séries"); }
+                TipoConteudo::Canal => {}
+            }
+            if categorias.contains("Filmes") || categorias.contains("Séries") {
+                categorias.insert("Filmes e Séries");
+            }
+            for categoria in categorias {
+                *contagens.entry(categoria.into()).or_default() += 1;
             }
         }
 
@@ -160,21 +191,125 @@ impl Catalogo {
         self.canais.iter().enumerate().filter_map(|(i, c)| {
             let grupo = if c.grupo.trim().is_empty() { "Outros" } else { &c.grupo };
             let categoria = categoria_padrao(grupo);
-            let texto_grupo = grupo.to_lowercase();
-            let pertence_a_filmes = texto_grupo.contains("filme") || texto_grupo.contains("film")
+            let texto_grupo = normalizar_busca(grupo);
+            let grupo_filmes = texto_grupo.contains("filme") || texto_grupo.contains("film")
                 || texto_grupo.contains("cinema") || texto_grupo.contains("movie");
-            let pertence_a_series = texto_grupo.contains("série") || texto_grupo.contains("serie")
-                || texto_grupo.contains("tv show") || texto_grupo.contains("episode") || texto_grupo.contains("season");
-            let pasta_ok = pasta == "Todos os canais"
-                || grupo == pasta
-                || categoria == Some(pasta)
-                || (pasta == "Filmes" && pertence_a_filmes)
-                || (pasta == "Séries" && pertence_a_series)
-                || (pasta == "Filmes e Séries" && (pertence_a_filmes || pertence_a_series));
+            let grupo_series = texto_grupo.contains("serie") || texto_grupo.contains("tv show")
+                || texto_grupo.contains("episode") || texto_grupo.contains("season");
+            let pertence_a_filmes = match c.tipo {
+                TipoConteudo::Canal => grupo_filmes,
+                TipoConteudo::Filme => true,
+                _ => false,
+            };
+            let pertence_a_series = match c.tipo {
+                TipoConteudo::Canal => grupo_series,
+                TipoConteudo::Episodio => true,
+                _ => false,
+            };
+            let e_midia = c.tipo.e_midia() || grupo_filmes || grupo_series;
+            let pasta_ok = match pasta {
+                "Todos os canais" => c.tipo == TipoConteudo::Canal,
+                "Filmes" => pertence_a_filmes,
+                "Séries" => pertence_a_series,
+                "Filmes e Séries" => e_midia,
+                _ => grupo == pasta || categoria == Some(pasta),
+            };
             let busca_ok = termo.is_empty() || c.texto_busca.contains(&termo);
             (pasta_ok && busca_ok).then_some(i)
         }).collect()
     }
+}
+
+fn classificar_conteudo(
+    nome: &str,
+    grupo: &str,
+    url: &str,
+    atributos: &std::collections::HashMap<String, String>,
+) -> TipoConteudo {
+    // Metadados declarados pelo provedor têm precedência sobre heurísticas.
+    for chave in ["tvg-type", "type", "content-type"] {
+        if let Some(valor) = atributos.get(chave) {
+            let valor = normalizar_busca(valor);
+            if ["live", "channel", "tv", "live_tv"].contains(&valor.as_str()) {
+                return TipoConteudo::Canal;
+            }
+            if ["movie", "film", "vod_movie"].contains(&valor.as_str()) {
+                return TipoConteudo::Filme;
+            }
+            if ["series", "serie", "episode", "tv_show", "show"].contains(&valor.as_str()) {
+                return TipoConteudo::Episodio;
+            }
+            if ["vod", "video_on_demand", "on_demand"].contains(&valor.as_str()) {
+                return TipoConteudo::MidiaNaoClassificada;
+            }
+        }
+    }
+
+    let caminho = url.split(['?', '#']).next().unwrap_or(url).to_lowercase();
+    let segmentos: Vec<&str> = caminho.split('/').collect();
+    if segmentos.iter().any(|p| *p == "movie" || *p == "movies" || *p == "film" || *p == "films") {
+        return TipoConteudo::Filme;
+    }
+    if segmentos.iter().any(|p| *p == "series" || *p == "serie" || *p == "episodes" || *p == "episode") {
+        return TipoConteudo::Episodio;
+    }
+
+    if titulo_indica_episodio(nome) {
+        return TipoConteudo::Episodio;
+    }
+
+    let grupo_normalizado = normalizar_busca(grupo);
+    let grupo_filmes = grupo_normalizado.contains("filme") || grupo_normalizado.contains("film")
+        || grupo_normalizado.contains("cinema") || grupo_normalizado.contains("movie");
+    let grupo_series = grupo_normalizado.contains("serie") || grupo_normalizado.contains("tv show")
+        || grupo_normalizado.contains("episode") || grupo_normalizado.contains("season");
+    if grupo_filmes && !grupo_series { return TipoConteudo::Filme; }
+    if grupo_series && !grupo_filmes { return TipoConteudo::Episodio; }
+    if grupo_filmes && grupo_series { return TipoConteudo::MidiaNaoClassificada; }
+
+    if grupo_normalizado == "vod" || grupo_normalizado.contains("video on demand")
+        || grupo_normalizado == "on demand" || grupo_normalizado == "acervo"
+    {
+        return TipoConteudo::MidiaNaoClassificada;
+    }
+
+    TipoConteudo::Canal
+}
+
+/// Reconhece padrões comuns como S01E02, S1E2, 1x02 e Temporada 1 Episódio 2.
+fn titulo_indica_episodio(titulo: &str) -> bool {
+    let texto = normalizar_busca(titulo);
+    if (texto.contains("temporada") || texto.contains("season"))
+        && (texto.contains("episodio") || texto.contains("episode") || texto.contains(" ep"))
+    {
+        return true;
+    }
+
+    let bytes = texto.as_bytes();
+    for inicio in 0..bytes.len() {
+        if bytes[inicio] == b's' {
+            let Some(fim_temporada) = ler_digitos(bytes, inicio + 1, 1, 3) else { continue; };
+            if bytes.get(fim_temporada) != Some(&b'e') { continue; }
+            if ler_digitos(bytes, fim_temporada + 1, 1, 3).is_some() { return true; }
+        }
+        if bytes[inicio].is_ascii_digit() {
+            let Some(fim_temporada) = ler_digitos(bytes, inicio, 1, 3) else { continue; };
+            if bytes.get(fim_temporada) == Some(&b'x')
+                && ler_digitos(bytes, fim_temporada + 1, 1, 3).is_some()
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn ler_digitos(bytes: &[u8], inicio: usize, minimo: usize, maximo: usize) -> Option<usize> {
+    let mut fim = inicio;
+    while fim < bytes.len() && fim - inicio < maximo && bytes[fim].is_ascii_digit() {
+        fim += 1;
+    }
+    (fim - inicio >= minimo).then_some(fim)
 }
 
 /// Normaliza acentos comuns do português e caixa para tornar a busca tolerante.
@@ -337,6 +472,31 @@ mod tests {
         assert!(catalogo.canais[0].texto_busca.contains("sao luis"));
         assert_eq!(catalogo.filtrar("Todos os canais", "SÃO LUÍS").len(), 1);
         assert_eq!(catalogo.filtrar("Todos os canais", "sao luis").len(), 1);
+    }
+
+    #[test]
+    fn classifica_vod_xtream_pelo_caminho_mesmo_com_grupo_generico() {
+        let m3u = "#EXTM3U\n#EXTINF:-1 group-title=\"VOD\",Film Example\nhttps://iptv.invalid/movie/user/pass/123.mp4\n#EXTINF:-1 group-title=\"VOD\",Show Example S01E02\nhttps://iptv.invalid/series/user/pass/456.mkv\n#EXTINF:-1 group-title=\"Esportes\",Canal ao vivo\nhttps://iptv.invalid/live/user/pass/789.ts\n";
+        let catalogo = Catalogo::from_m3u(m3u);
+        assert_eq!(catalogo.canais[0].tipo, TipoConteudo::Filme);
+        assert_eq!(catalogo.canais[1].tipo, TipoConteudo::Episodio);
+        assert_eq!(catalogo.canais[2].tipo, TipoConteudo::Canal);
+        assert_eq!(catalogo.filtrar("Filmes", "").len(), 1);
+        assert_eq!(catalogo.filtrar("Séries", "").len(), 1);
+        assert_eq!(catalogo.filtrar("Filmes e Séries", "").len(), 2);
+        assert_eq!(catalogo.filtrar("Todos os canais", "").len(), 1);
+        assert_eq!(catalogo.filtrar("VOD", "").len(), 2);
+    }
+
+    #[test]
+    fn classifica_midias_por_metadado_e_padrao_de_episodio() {
+        let m3u = "#EXTM3U\n#EXTINF:-1 tvg-type=\"movie\" group-title=\"Outros\",Movie by metadata\nhttps://iptv.invalid/stream/1\n#EXTINF:-1 group-title=\"Acervo\",Minha Série Temporada 2 Episódio 3\nhttps://iptv.invalid/stream/2\n";
+        let catalogo = Catalogo::from_m3u(m3u);
+        assert_eq!(catalogo.canais[0].tipo, TipoConteudo::Filme);
+        assert_eq!(catalogo.canais[1].tipo, TipoConteudo::Episodio);
+        assert_eq!(catalogo.filtrar("Filmes", "").len(), 1);
+        assert_eq!(catalogo.filtrar("Séries", "").len(), 1);
+        assert_eq!(catalogo.filtrar("Filmes e Séries", "").len(), 2);
     }
 
     #[test]
