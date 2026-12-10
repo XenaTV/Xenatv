@@ -106,6 +106,10 @@ fn ler_estado_protegido(path: &std::path::Path) -> (Option<String>, bool) {
 fn gravar_estado_protegido(path: &std::path::Path, texto: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
+        if let Some(pasta) = path.parent() {
+            std::fs::create_dir_all(pasta)
+                .map_err(|_| "Não foi possível criar a pasta do estado protegido.".to_string())?;
+        }
         let protegido = windows_dpapi::encrypt_data(
             texto.as_bytes(),
             windows_dpapi::Scope::User,
@@ -478,6 +482,10 @@ impl XenaTv {
             self.status = "Aguarde a restauração do catálogo salvo antes de importar outra lista.".into();
             return;
         }
+        if self.importacao_em_andamento.is_some() {
+            self.status = "Já existe uma importação em andamento.".into();
+            return;
+        }
         if endereco.is_empty() {
             self.status = "Informe o endereço HTTP/HTTPS da sua lista.".into();
             return;
@@ -497,6 +505,10 @@ impl XenaTv {
 
         if self.restauracao_catalogo_em_andamento.is_some() {
             self.status = "Aguarde a restauração do catálogo salvo antes de importar outra lista.".into();
+            return;
+        }
+        if self.importacao_em_andamento.is_some() {
+            self.status = "Já existe uma importação em andamento.".into();
             return;
         }
         if servidor.is_empty() || usuario.is_empty() || senha.is_empty() {
