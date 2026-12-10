@@ -1634,6 +1634,8 @@ namespace XenaTV.Windows
         private readonly SemaphoreSlim _artworkSlots = new SemaphoreSlim(2, 2);
         private int _selectedIndex = -1;
         private int _hoverIndex = -1;
+        private float _hoverProgress;
+        private readonly System.Windows.Forms.Timer _hoverTimer = new System.Windows.Forms.Timer();
         public event Action<CatalogItem> ItemActivated;
         public event Action<CatalogItem, string> ItemReclassifyRequested;
 
@@ -1656,6 +1658,18 @@ namespace XenaTV.Windows
             Padding = new Padding(14, 14, 14, 18);
             TabStop = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+            _hoverTimer.Interval = 16;
+            _hoverTimer.Tick += delegate
+            {
+                float target = _hoverIndex >= 0 ? 1F : 0F;
+                if (Math.Abs(_hoverProgress - target) <= 0.06F)
+                {
+                    _hoverProgress = target;
+                    _hoverTimer.Stop();
+                }
+                else _hoverProgress += (target - _hoverProgress) * 0.22F;
+                Invalidate();
+            };
         }
 
         private int ColumnCount
@@ -1718,20 +1732,22 @@ namespace XenaTV.Windows
                     int index = row * columns + column;
                     if (index >= _items.Count) break;
                     Rectangle card = new Rectangle(Padding.Left + column * StepX, Padding.Top + row * StepY, CardWidth, CardHeight);
-                    DrawCard(e.Graphics, card, _items[index], index == _selectedIndex, index == _hoverIndex);
+                    DrawCard(e.Graphics, card, _items[index], index == _selectedIndex, index == _hoverIndex ? _hoverProgress : 0F);
                 }
             }
             e.Graphics.Restore(state);
         }
 
-        private void DrawCard(Graphics graphics, Rectangle bounds, CatalogItem item, bool selected, bool hovered)
+        private void DrawCard(Graphics graphics, Rectangle bounds, CatalogItem item, bool selected, float hoverAmount)
         {
+            bool hovered = hoverAmount > 0.01F;
             Rectangle poster = new Rectangle(bounds.X + 1, bounds.Y + 1, bounds.Width - 2, Math.Min(PosterHeight, bounds.Height - 86));
             Rectangle information = new Rectangle(bounds.X + 1, poster.Bottom + 5, bounds.Width - 2, Math.Max(1, bounds.Bottom - poster.Bottom - 6));
             Color accent = TypeColor(item.Type);
+            Color hoverBorder = BlendColor(Color.FromArgb(50, 44, 61), Color.FromArgb(93, 80, 116), hoverAmount);
             using (GraphicsPath path = Rounded(bounds, 13))
             using (LinearGradientBrush cardFill = new LinearGradientBrush(bounds, Color.FromArgb(30, 26, 39), Color.FromArgb(18, 16, 25), 90F))
-            using (Pen border = new Pen(selected ? Color.FromArgb(172, 112, 239) : hovered ? Color.FromArgb(93, 80, 116) : Color.FromArgb(50, 44, 61), selected ? 2F : 1F))
+            using (Pen border = new Pen(selected ? Color.FromArgb(172, 112, 239) : hoverBorder, selected ? 2F : 1F + hoverAmount * 0.65F))
             {
                 graphics.FillPath(cardFill, path);
                 graphics.DrawPath(border, path);
@@ -1812,7 +1828,8 @@ namespace XenaTV.Windows
             if (selected || hovered)
             {
                 Rectangle accentLine = new Rectangle(bounds.X + 13, bounds.Bottom - 3, bounds.Width - 26, 2);
-                using (SolidBrush accentBrush = new SolidBrush(selected ? Color.FromArgb(190, 139, 255) : Color.FromArgb(85, 190, 154)))
+                Color accentColor = selected ? Color.FromArgb(190, 139, 255) : BlendColor(Color.FromArgb(35, 48, 47), Color.FromArgb(85, 190, 154), hoverAmount);
+                using (SolidBrush accentBrush = new SolidBrush(accentColor))
                     graphics.FillRectangle(accentBrush, accentLine);
             }
 
@@ -1957,6 +1974,8 @@ namespace XenaTV.Windows
         {
             if (disposing)
             {
+                _hoverTimer.Stop();
+                _hoverTimer.Dispose();
                 lock (_artworkGate)
                 {
                     foreach (Image image in _artwork.Values) image.Dispose();
@@ -2084,6 +2103,7 @@ namespace XenaTV.Windows
             int next = HitTest(e.Location);
             if (next == _hoverIndex) return;
             _hoverIndex = next;
+            _hoverTimer.Start();
             Invalidate();
         }
 
@@ -2093,8 +2113,19 @@ namespace XenaTV.Windows
             if (_hoverIndex >= 0)
             {
                 _hoverIndex = -1;
+                _hoverTimer.Start();
                 Invalidate();
             }
+        }
+
+        private static Color BlendColor(Color from, Color to, float amount)
+        {
+            float t = Math.Max(0F, Math.Min(1F, amount));
+            return Color.FromArgb(
+                (int)(from.A + (to.A - from.A) * t),
+                (int)(from.R + (to.R - from.R) * t),
+                (int)(from.G + (to.G - from.G) * t),
+                (int)(from.B + (to.B - from.B) * t));
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
