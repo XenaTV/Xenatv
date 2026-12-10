@@ -66,6 +66,8 @@ impl MpvPlayer {
             .arg("--osc=no")
             .arg("--osd-level=0")
             .arg("--keep-open=yes")
+            .arg("--hwdec=auto-safe")
+            .arg("--video-sync=display-resample")
             .arg(format!("--input-ipc-server={pipe}"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -95,6 +97,7 @@ impl MpvPlayer {
         let pipe = self.pipe.clone().ok_or_else(|| "Canal IPC do mpv indisponível.".to_string())?;
         let url = url.to_string();
         thread::spawn(move || {
+            let _ = enviar_comando(&pipe, serde_json::json!({"command": ["set_property", "volume", 85]}));
             let _ = enviar_comando(&pipe, serde_json::json!({"command": ["loadfile", url, "replace"]}));
         });
         Ok(())
