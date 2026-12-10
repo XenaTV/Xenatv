@@ -1,0 +1,15 @@
+[package]
+name = "xenatv-windows-native"
+version = "0.1.0"
+edition = "2021"
+description = "XenaTV Windows native TV interface"
+
+[dependencies]
+eframe = { version = "0.36", default-features = false, features = ["glow", "default_fonts"] }
+egui = "0.36"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
