@@ -110,7 +110,7 @@ impl XenaTv {
             let url = canal.url.clone();
             let nome = canal.nome.clone();
             self.recentes.retain(|item| item != &url);
-            self.recentes.insert(0, url);
+            self.recentes.insert(0, url.clone());
             self.recentes.truncate(40);
             self.selecionado = Some(indice);
             self.status = match self.player.play(&url) {
