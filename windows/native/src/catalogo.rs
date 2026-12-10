@@ -671,13 +671,15 @@ https://a.invalid/mixed\n";
     }
     #[test]
     fn disponibiliza_pastas_originais_dentro_de_filmes_e_series() {
-        let m3u = "#EXTM3U\n\\
-#EXTINF:-1 group-title=\"Filmes | Ação\",Filme A\n\\
-https://a.invalid/filme\n\\
-#EXTINF:-1 group-title=\"Séries | Drama\",Série B\n\\
-https://a.invalid/serie\n\\
-#EXTINF:-1 group-title=\"Filmes e Séries | Coleção\",Misto\n\\
-https://a.invalid/misto\n";
+        let m3u = concat!(
+            "#EXTM3U\n",
+            "#EXTINF:-1 group-title=\"Filmes | Ação\",Filme A\n",
+            "https://a.invalid/filme\n",
+            "#EXTINF:-1 group-title=\"Séries | Drama\",Série B\n",
+            "https://a.invalid/serie\n",
+            "#EXTINF:-1 group-title=\"Filmes e Séries | Coleção\",Misto\n",
+            "https://a.invalid/misto\n",
+        );
         let catalogo = Catalogo::from_m3u(m3u);
         assert_eq!(catalogo.canais.iter().map(|canal| canal.tipo).collect::<Vec<_>>(), vec![
             TipoConteudo::Filme,
