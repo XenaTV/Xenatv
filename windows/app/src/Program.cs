@@ -4544,6 +4544,42 @@ namespace XenaTV.Windows
                     "M3U encontra separador EXTINF fora de atributos entre aspas", ref failures);
                 Check(items.Where(i => i.Type != "Series").All(i => i.Url.Contains("xenatv-poc.wav")), "resolução de caminho local relativo para mídias, sem URL fictícia na pasta", ref failures);
                 Source remoteM3u = new Source { Id = "remote-fixture", Kind = "M3U_URL", Address = "https://example.test/playlists/library.m3u?token=fixture-token" };
+                Source epgHeaderSource = new Source { Id = "epg-header", Kind = "M3U_URL", Address = "https://example.test/playlists/live/list.m3u" };
+                CatalogImport.ParseM3u("#EXTM3U url-tvg=\"../guide.xml\"\n#EXTINF:-1 tvg-id=\"news.id\" group-title=\"News\",News\nhttps://example.test/live/news",
+                    epgHeaderSource);
+                Check(epgHeaderSource.EpgAddress == "https://example.test/playlists/guide.xml",
+                    "M3U detecta e resolve URL XMLTV relativa declarada no cabeçalho", ref failures);
+                DateTime epgNow = DateTime.UtcNow;
+                string epgStart = epgNow.AddMinutes(-10).ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + " +0000";
+                string epgStop = epgNow.AddMinutes(30).ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + " +0000";
+                string epgNextStart = epgNow.AddMinutes(35).ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + " +0000";
+                string epgNextStop = epgNow.AddMinutes(90).ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + " +0000";
+                string xmlTvFixture = "<tv>" +
+                    "<programme channel=\"news.id\" start=\"" + epgStart + "\" stop=\"" + epgStop + "\">" +
+                    "<title lang=\"en\">English fallback</title><title lang=\"pt\">Jornal da Noite</title><desc>Resumo do dia</desc></programme>" +
+                    "<programme channel=\"news.id\" start=\"" + epgNextStart + "\" stop=\"" + epgNextStop + "\">" +
+                    "<title lang=\"pt\">Previsão do Tempo</title></programme></tv>";
+                Dictionary<string, List<EpgProgram>> parsedEpg = EpgCatalog.Parse(new StringReader(xmlTvFixture), CancellationToken.None);
+                Check(parsedEpg.ContainsKey("news.id") && parsedEpg["news.id"].Count == 2 &&
+                    parsedEpg["news.id"][0].Title == "Jornal da Noite" &&
+                    parsedEpg["news.id"][0].Description == "Resumo do dia",
+                    "parser XMLTV associa canais, prioriza título em português e lê descrição");
+                bool epgDtdRejected = false;
+                try
+                {
+                    EpgCatalog.Parse(new StringReader("<!DOCTYPE tv [<!ENTITY xxe SYSTEM=\"file:///windows/win.ini\">]><tv><programme channel=\"x\"><title>&xxe;</title></programme></tv>"),
+                        CancellationToken.None);
+                }
+                catch (XmlException) { epgDtdRejected = true; }
+                Check(epgDtdRejected, "parser XMLTV bloqueia DTD e entidades externas", ref failures);
+                bool epgCancellationObserved = false;
+                using (CancellationTokenSource epgCancelled = new CancellationTokenSource())
+                {
+                    epgCancelled.Cancel();
+                    try { EpgCatalog.Parse(new StringReader(xmlTvFixture), epgCancelled.Token); }
+                    catch (OperationCanceledException) { epgCancellationObserved = true; }
+                }
+                Check(epgCancellationObserved, "parser XMLTV respeita cancelamento", ref failures);
                 StringBuilder progressPlaylist = new StringBuilder("#EXTM3U\n");
                 for (int i = 0; i < 5001; i++)
                     progressPlaylist.Append("#EXTINF:-1 group-title=\"Filmes\",Filme ").Append(i)
