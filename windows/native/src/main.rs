@@ -274,6 +274,15 @@ fn interpretar_volume_configurado(texto: &str) -> Option<u8> {
     (valor <= 100).then_some(valor)
 }
 
+fn interpretar_modo_video_configurado(texto: &str) -> Option<&'static str> {
+    match texto.trim() {
+        "Ajustar" => Some("Ajustar"),
+        "Preencher" => Some("Preencher"),
+        "Original" => Some("Original"),
+        _ => None,
+    }
+}
+
 struct XenaTv {
     catalogo: catalogo::Catalogo,
     pastas_cache: Arc<Vec<(String, usize)>>,
@@ -354,6 +363,7 @@ impl Default for XenaTv {
         app.carregar_estado();
         app.carregar_config_mpv();
         app.carregar_config_volume();
+        app.carregar_config_modo_video();
         app.iniciar_restauracao_guia();
         app
     }
@@ -374,6 +384,10 @@ impl XenaTv {
 
     fn caminho_config_volume() -> PathBuf {
         Self::pasta_dados().join("volume.txt")
+    }
+
+    fn caminho_config_modo_video() -> PathBuf {
+        Self::pasta_dados().join("video-fit.txt")
     }
 
     fn caminho_catalogo_cache() -> PathBuf {
@@ -441,6 +455,22 @@ impl XenaTv {
                 None => self.status = "O volume salvo era inválido; usando o padrão de 85%.".into(),
             }
         }
+    }
+
+    fn carregar_config_modo_video(&mut self) {
+        if let Ok(texto) = std::fs::read_to_string(Self::caminho_config_modo_video()) {
+            match interpretar_modo_video_configurado(&texto) {
+                Some(valor) => self.modo_video = valor.into(),
+                None => self.status = "O enquadramento salvo era inválido; usando Ajustar.".into(),
+            }
+        }
+    }
+
+    fn salvar_config_modo_video(&self) -> Result<(), String> {
+        std::fs::create_dir_all(Self::pasta_dados())
+            .map_err(|erro| format!("Não foi possível criar a pasta de configurações: {erro}"))?;
+        std::fs::write(Self::caminho_config_modo_video(), &self.modo_video)
+            .map_err(|erro| format!("Não foi possível salvar o enquadramento: {erro}"))
     }
 
     fn salvar_config_volume(&self) -> Result<(), String> {
@@ -1393,14 +1423,18 @@ impl XenaTv {
                             });
                         if novo_modo != self.modo_video {
                             self.modo_video = novo_modo;
-                            if player_ativo {
-                                self.status = match self.player.definir_modo_video(&self.modo_video) {
+                            let feedback = if player_ativo {
+                                match self.player.definir_modo_video(&self.modo_video) {
                                     Ok(()) => format!("Enquadramento alterado: {}.", self.modo_video),
                                     Err(erro) => erro,
-                                };
+                                }
                             } else {
-                                self.status = format!("Enquadramento {} será aplicado na próxima reprodução.", self.modo_video);
-                            }
+                                format!("Enquadramento {} será aplicado na próxima reprodução.", self.modo_video)
+                            };
+                            self.status = match self.salvar_config_modo_video() {
+                                Ok(()) => feedback,
+                                Err(erro) => format!("{feedback} A preferência não foi salva: {erro}"),
+                            };
                         }
                     });
                 });
@@ -1956,7 +1990,7 @@ mod catalog_cache_tests {
 
 #[cfg(test)]
 mod volume_config_tests {
-    use super::interpretar_volume_configurado;
+    use super::{interpretar_modo_video_configurado, interpretar_volume_configurado};
 
     #[test]
     fn aceita_volume_valido_e_rejeita_valores_invalidos() {
@@ -1966,5 +2000,13 @@ mod volume_config_tests {
         assert_eq!(interpretar_volume_configurado("101"), None);
         assert_eq!(interpretar_volume_configurado("-1"), None);
         assert_eq!(interpretar_volume_configurado("alto"), None);
+    }
+
+    #[test]
+    fn aceita_apenas_modos_de_video_conhecidos() {
+        assert_eq!(interpretar_modo_video_configurado("Ajustar"), Some("Ajustar"));
+        assert_eq!(interpretar_modo_video_configurado("Preencher\n"), Some("Preencher"));
+        assert_eq!(interpretar_modo_video_configurado("Original"), Some("Original"));
+        assert_eq!(interpretar_modo_video_configurado("esticar"), None);
     }
 }
