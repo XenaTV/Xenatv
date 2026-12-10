@@ -4,6 +4,7 @@ pub struct Canal {
     pub grupo: String,
     pub logo: Option<String>,
     pub url: String,
+    pub texto_busca: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -68,20 +69,26 @@ impl Catalogo {
                     .filter(|s| !s.trim().is_empty())
                     .cloned();
 
+                let texto_busca = format!("{} {}", nome.to_lowercase(), grupo.to_lowercase());
                 canais.push(Canal {
                     nome,
                     grupo,
                     logo,
                     url: line.to_string(),
+                    texto_busca,
                 });
             } else if parece_url_de_stream(line) {
                 // Algumas listas entregam URLs sem EXTINF. Preservamos esses itens
                 // em vez de descartá-los silenciosamente.
+                let nome = nome_de_url(line).unwrap_or_else(|| format!("Canal sem nome {}", canais.len() + 1));
+                let grupo = grupo_extgrp.take().unwrap_or_else(|| "Outros".into());
+                let texto_busca = format!("{} {}", nome.to_lowercase(), grupo.to_lowercase());
                 canais.push(Canal {
-                    nome: nome_de_url(line).unwrap_or_else(|| format!("Canal sem nome {}", canais.len() + 1)),
-                    grupo: grupo_extgrp.take().unwrap_or_else(|| "Outros".into()),
+                    nome,
+                    grupo,
                     logo: None,
                     url: line.to_string(),
+                    texto_busca,
                 });
             } else {
                 grupo_extgrp = None;
@@ -145,9 +152,7 @@ impl Catalogo {
                 || (pasta == "Filmes" && pertence_a_filmes)
                 || (pasta == "Séries" && pertence_a_series)
                 || (pasta == "Filmes e Séries" && (pertence_a_filmes || pertence_a_series));
-            let busca_ok = termo.is_empty()
-                || c.nome.to_lowercase().contains(&termo)
-                || c.grupo.to_lowercase().contains(&termo);
+            let busca_ok = termo.is_empty() || c.texto_busca.contains(&termo);
             (pasta_ok && busca_ok).then_some(i)
         }).collect()
     }
@@ -276,6 +281,17 @@ fn categoria_padrao(grupo: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepara_indice_de_busca_sem_alterar_nome_e_grupo_exibidos() {
+        let catalogo = Catalogo::from_m3u(
+            "#EXTM3U\\n#EXTINF:-1 group-title=\"Notícias\",TV São Luís\\nhttps://a.invalid/tv\\n"
+        );
+        assert_eq!(catalogo.canais[0].nome, "TV São Luís");
+        assert_eq!(catalogo.canais[0].grupo, "Notícias");
+        assert!(catalogo.canais[0].texto_busca.contains("são luís"));
+        assert_eq!(catalogo.filtrar("Todos os canais", "SÃO LUÍS").len(), 1);
+    }
 
     #[test]
     fn importa_todos_os_canais_sem_limite_e_preserva_grupos() {
