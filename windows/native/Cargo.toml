@@ -15,6 +15,7 @@ rand = "0.8"
 zeroize = "1"
 reqwest = { version = "0.13.5", features = ["blocking"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+crossbeam-channel = "0.5"
 
 [target.'cfg(windows)'.dependencies]
 windows-dpapi = "0.2"
