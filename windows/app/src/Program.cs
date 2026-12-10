@@ -50,6 +50,69 @@ namespace XenaTV.Windows
         public int Episode { get; set; }
     }
 
+    internal sealed class PlaybackProgressEntry
+    {
+        public string ItemKey { get; set; }
+        public long PositionMs { get; set; }
+        public long DurationMs { get; set; }
+        public long UpdatedUtcTicks { get; set; }
+    }
+
+    internal static class PlaybackProgressStore
+    {
+        private static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XenaTV", "Windows");
+        private static readonly string PathName = Path.Combine(Root, "playback-progress.dpapi");
+        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 1024 * 1024, RecursionLimit = 20 };
+        private static readonly object Gate = new object();
+
+        public static Dictionary<string, PlaybackProgressEntry> Load()
+        {
+            lock (Gate)
+            {
+                try
+                {
+                    if (!File.Exists(PathName)) return new Dictionary<string, PlaybackProgressEntry>(StringComparer.Ordinal);
+                    byte[] protectedBytes = File.ReadAllBytes(PathName);
+                    byte[] clear = ProtectedData.Unprotect(protectedBytes, null, DataProtectionScope.CurrentUser);
+                    List<PlaybackProgressEntry> entries = Json.Deserialize<List<PlaybackProgressEntry>>(Encoding.UTF8.GetString(clear));
+                    return (entries ?? new List<PlaybackProgressEntry>())
+                        .Where(entry => entry != null && !String.IsNullOrWhiteSpace(entry.ItemKey) && entry.PositionMs >= 0 && entry.DurationMs > 0)
+                        .OrderByDescending(entry => entry.UpdatedUtcTicks)
+                        .Take(1000)
+                        .GroupBy(entry => entry.ItemKey, StringComparer.Ordinal)
+                        .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+                }
+                catch { return new Dictionary<string, PlaybackProgressEntry>(StringComparer.Ordinal); }
+            }
+        }
+
+        public static void Save(IEnumerable<PlaybackProgressEntry> entries)
+        {
+            if (entries == null) return;
+            lock (Gate)
+            {
+                Directory.CreateDirectory(Root);
+                string temporary = PathName + ".new";
+                try
+                {
+                    List<PlaybackProgressEntry> snapshot = entries
+                        .Where(entry => entry != null && !String.IsNullOrWhiteSpace(entry.ItemKey) && entry.PositionMs >= 0 && entry.DurationMs > 0)
+                        .OrderByDescending(entry => entry.UpdatedUtcTicks).Take(1000).ToList();
+                    byte[] clear = Encoding.UTF8.GetBytes(Json.Serialize(snapshot));
+                    byte[] protectedBytes = ProtectedData.Protect(clear, null, DataProtectionScope.CurrentUser);
+                    File.WriteAllBytes(temporary, protectedBytes);
+                    if (File.Exists(PathName)) File.Replace(temporary, PathName, null);
+                    else File.Move(temporary, PathName);
+                }
+                catch
+                {
+                    try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
+                    throw;
+                }
+            }
+        }
+    }
+
     public sealed class AppState
     {
         public List<Source> Sources { get; set; }
@@ -1378,6 +1441,12 @@ namespace XenaTV.Windows
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern int libvlc_media_player_get_state(IntPtr player);
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern long libvlc_media_player_get_time(IntPtr player);
+        [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern long libvlc_media_player_get_length(IntPtr player);
+        [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern void libvlc_media_player_set_time(IntPtr player, long time, int fast);
+        [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr libvlc_errmsg();
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr libvlc_media_new_location(IntPtr instance, IntPtr mrl);
@@ -1503,6 +1572,21 @@ namespace XenaTV.Windows
         public static int State()
         {
             return _player == IntPtr.Zero ? 0 : libvlc_media_player_get_state(_player);
+        }
+
+        public static long TimeMs()
+        {
+            return _player == IntPtr.Zero ? -1 : libvlc_media_player_get_time(_player);
+        }
+
+        public static long LengthMs()
+        {
+            return _player == IntPtr.Zero ? -1 : libvlc_media_player_get_length(_player);
+        }
+
+        public static void SetTimeMs(long positionMs)
+        {
+            if (_player != IntPtr.Zero && positionMs >= 0) libvlc_media_player_set_time(_player, positionMs, 0);
         }
 
         public static string LastError()
@@ -2030,7 +2114,7 @@ namespace XenaTV.Windows
         private Label _homeHeroTitle;
         private Label _homeHeroSubtitle;
         private FlowLayoutPanel _homeEpisodeList;
-        private Label _homeResumeText;
+        private FlowLayoutPanel _homeResumeList;
         private CatalogCardGrid _homeRecommendations = new CatalogCardGrid(170, 320, 215, 14);
         private CatalogItem _homeFeaturedItem;
         private Image _homeBannerImage;
@@ -2074,6 +2158,11 @@ namespace XenaTV.Windows
         private bool _categoriesNeedRefresh = true;
         private bool _playerErrorReported;
         private CatalogItem _playingItem;
+        private readonly Dictionary<string, PlaybackProgressEntry> _playbackProgress = PlaybackProgressStore.Load();
+        private string _pendingResumeRestoreKey;
+        private string _lastProgressSavedKey;
+        private long _lastProgressSaveUtcTicks;
+        private long _lastResumeUiRefreshUtcTicks;
         private string _focusedSeriesSourceId;
         private string _focusedSeriesId;
         private string _section = "Home";
@@ -2410,13 +2499,11 @@ namespace XenaTV.Windows
                 Font = new Font("Segoe UI Semibold", 9F, FontStyle.Bold),
                 TextAlign = ContentAlignment.MiddleLeft
             };
-            _homeResumeText = new Label {
-                Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
-                ForeColor = Color.FromArgb(184, 176, 198),
-                Font = new Font("Segoe UI", 9.2F),
-                Text = "Quando você iniciar uma reprodução, o título atual aparecerá aqui."
+            _homeResumeList = new FlowLayoutPanel {
+                Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+                AutoScroll = true, BackColor = Color.Transparent, Padding = new Padding(0, 3, 0, 2)
             };
-            resumePanel.Controls.Add(_homeResumeText);
+            resumePanel.Controls.Add(_homeResumeList);
             resumePanel.Controls.Add(resumeHeading);
             left.Controls.Add(resumePanel, 0, 1);
 
@@ -2526,6 +2613,92 @@ namespace XenaTV.Windows
             return home;
         }
 
+        private void RefreshHomeResumeList(List<CatalogItem> media)
+        {
+            if (_homeResumeList == null || _homeResumeList.IsDisposed) return;
+            _homeResumeList.SuspendLayout();
+            _homeResumeList.Controls.Clear();
+            Dictionary<string, CatalogItem> byKey = media
+                .Where(item => item != null)
+                .GroupBy(ChannelGuideRules.Key, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+            List<CatalogItem> resume = new List<CatalogItem>();
+            foreach (string key in (_state.RecentItemKeys ?? new List<string>()))
+            {
+                CatalogItem item;
+                PlaybackProgressEntry progress;
+                if (byKey.TryGetValue(key, out item) && _playbackProgress.TryGetValue(key, out progress) &&
+                    (item.Type == "Movie" || item.Type == "Episode") && progress.PositionMs > 15000 &&
+                    progress.DurationMs > 0 && progress.PositionMs < progress.DurationMs - 30000)
+                    resume.Add(item);
+                if (resume.Count >= 5) break;
+            }
+            if (_playingItem != null && (_playingItem.Type == "Movie" || _playingItem.Type == "Episode"))
+            {
+                string activeKey = ChannelGuideRules.Key(_playingItem);
+                if (!resume.Any(item => String.Equals(ChannelGuideRules.Key(item), activeKey, StringComparison.Ordinal)))
+                    resume.Insert(0, _playingItem);
+            }
+            if (resume.Count == 0)
+            {
+                Label empty = new Label {
+                    Text = "Seus filmes e episódios com progresso salvo aparecerão aqui.",
+                    Width = Math.Max(160, _homeResumeList.ClientSize.Width - 12), Height = 48,
+                    ForeColor = Color.FromArgb(154, 145, 171), Font = new Font("Segoe UI", 8.6F)
+                };
+                _homeResumeList.Controls.Add(empty);
+            }
+            else
+            {
+                foreach (CatalogItem item in resume.Take(5))
+                {
+                    string key = ChannelGuideRules.Key(item);
+                    PlaybackProgressEntry progress;
+                    _playbackProgress.TryGetValue(key, out progress);
+                    long position = progress == null ? 0 : progress.PositionMs;
+                    long duration = progress == null ? 0 : progress.DurationMs;
+                    int percent = duration <= 0 ? 0 : (int)Math.Max(0, Math.Min(1000, position * 1000L / duration));
+                    Panel row = new Panel {
+                        Width = Math.Max(170, _homeResumeList.ClientSize.Width - 18), Height = 55,
+                        BackColor = Color.FromArgb(25, 21, 36), Margin = new Padding(0, 2, 0, 3)
+                    };
+                    Label title = new Label {
+                        Text = item.Name ?? "Título", Location = new Point(8, 4),
+                        Size = new Size(Math.Max(100, row.Width - 62), 20),
+                        ForeColor = Color.FromArgb(240, 235, 248),
+                        Font = new Font("Segoe UI Semibold", 8.4F, FontStyle.Bold),
+                        AutoEllipsis = true
+                    };
+                    Label detail = new Label {
+                        Text = duration > 0 ? FormatProgressTime(position) + " / " + FormatProgressTime(duration) : "Reprodução atual",
+                        Location = new Point(8, 25), Size = new Size(Math.Max(100, row.Width - 62), 15),
+                        ForeColor = Color.FromArgb(164, 153, 184), Font = new Font("Segoe UI", 7.4F)
+                    };
+                    ProgressBar bar = new ProgressBar {
+                        Location = new Point(8, 43), Size = new Size(Math.Max(80, row.Width - 60), 7),
+                        Minimum = 0, Maximum = 1000, Value = percent, Style = ProgressBarStyle.Continuous
+                    };
+                    Button play = new Button {
+                        Text = "▶", Location = new Point(row.Width - 43, 10), Size = new Size(34, 34),
+                        FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(230, 224, 245),
+                        ForeColor = Color.FromArgb(26, 18, 38), Cursor = Cursors.Hand
+                    };
+                    play.FlatAppearance.BorderSize = 0;
+                    play.Click += async delegate { await PlayOrOpenSeriesAsync(item); };
+                    row.Controls.Add(title); row.Controls.Add(detail); row.Controls.Add(bar); row.Controls.Add(play);
+                    _homeResumeList.Controls.Add(row);
+                }
+            }
+            _homeResumeList.ResumeLayout();
+        }
+
+        private static string FormatProgressTime(long milliseconds)
+        {
+            if (milliseconds < 0) milliseconds = 0;
+            TimeSpan value = TimeSpan.FromMilliseconds(milliseconds);
+            return value.TotalHours >= 1 ? value.ToString(@"h\\:mm\\:ss") : value.ToString(@"m\\:ss");
+        }
+
         private void DrawHomeConstellations(Graphics graphics, Rectangle bounds)
         {
             PointF[] stars = new PointF[] {
@@ -2602,14 +2775,14 @@ namespace XenaTV.Windows
             }
             _homeEpisodeList.ResumeLayout();
 
-            if (_playingItem != null && (_playingItem.Type == "Movie" || _playingItem.Type == "Episode" || _playingItem.Type == "Series"))
-                _homeResumeText.Text = "Em reprodução agora\n" + (_playingItem.Name ?? "Título selecionado") +
-                    "\nA reprodução atual continua no player da XenaTV.";
-            else
-                _homeResumeText.Text = "Quando você iniciar um filme ou episódio, ele aparecerá aqui como reprodução atual.";
+            RefreshHomeResumeList(media);
 
             List<CatalogItem> recommendations = media
                 .Where(item => _homeFeaturedItem == null || !String.Equals(ChannelGuideRules.Key(item), ChannelGuideRules.Key(_homeFeaturedItem), StringComparison.Ordinal))
+                .OrderByDescending(item => {
+                    PlaybackProgressEntry progress;
+                    return _playbackProgress.TryGetValue(ChannelGuideRules.Key(item), out progress) ? progress.UpdatedUtcTicks : 0L;
+                })
                 .Take(4).ToList();
             _homeRecommendations.Items = recommendations;
             if (_homeHeroPanel != null) _homeHeroPanel.Invalidate();
@@ -3405,6 +3578,7 @@ namespace XenaTV.Windows
             {
                 LibVlcPlayer.Play(item, _video.Handle);
                 _playingItem = item;
+                _pendingResumeRestoreKey = ChannelGuideRules.Key(item);
                 RefreshHomeDashboard();
                 _playerErrorReported = false;
                 _playerPauseReset();
@@ -3424,6 +3598,61 @@ namespace XenaTV.Windows
             }
         }
 
+        private void UpdatePlaybackProgress()
+        {
+            if (_playingItem == null || (_playingItem.Type != "Movie" && _playingItem.Type != "Episode")) return;
+            int state = LibVlcPlayer.State();
+            if (state != 3 && state != 4) return;
+            string key = ChannelGuideRules.Key(_playingItem);
+            if (!String.IsNullOrWhiteSpace(_pendingResumeRestoreKey) &&
+                String.Equals(_pendingResumeRestoreKey, key, StringComparison.Ordinal) && state == 3)
+            {
+                PlaybackProgressEntry saved;
+                if (_playbackProgress.TryGetValue(key, out saved) && saved.PositionMs > 15000 &&
+                    saved.DurationMs > 0 && saved.PositionMs < saved.DurationMs - 30000)
+                    LibVlcPlayer.SetTimeMs(saved.PositionMs);
+                _pendingResumeRestoreKey = null;
+            }
+            long position = LibVlcPlayer.TimeMs();
+            long duration = LibVlcPlayer.LengthMs();
+            if (position < 0 || duration <= 0 || position >= duration) return;
+            PlaybackProgressEntry entry;
+            if (!_playbackProgress.TryGetValue(key, out entry))
+            {
+                entry = new PlaybackProgressEntry { ItemKey = key };
+                _playbackProgress[key] = entry;
+            }
+            entry.PositionMs = position;
+            entry.DurationMs = duration;
+            entry.UpdatedUtcTicks = DateTime.UtcNow.Ticks;
+            long now = DateTime.UtcNow.Ticks;
+            if (now - _lastProgressSaveUtcTicks >= TimeSpan.FromSeconds(12).Ticks)
+            {
+                _lastProgressSaveUtcTicks = now;
+                PersistPlaybackProgress(false);
+            }
+            if (now - _lastResumeUiRefreshUtcTicks >= TimeSpan.FromSeconds(5).Ticks)
+            {
+                _lastResumeUiRefreshUtcTicks = now;
+                if (_section == "Home") RefreshHomeDashboard();
+            }
+        }
+
+        private void PersistPlaybackProgress(bool force)
+        {
+            if (_playbackProgress.Count == 0) return;
+            long now = DateTime.UtcNow.Ticks;
+            if (!force && now - _lastProgressSaveUtcTicks < TimeSpan.FromSeconds(12).Ticks) return;
+            _lastProgressSaveUtcTicks = now;
+            List<PlaybackProgressEntry> snapshot = _playbackProgress.Values
+                .OrderByDescending(entry => entry.UpdatedUtcTicks).Take(1000)
+                .Select(entry => new PlaybackProgressEntry {
+                    ItemKey = entry.ItemKey, PositionMs = entry.PositionMs,
+                    DurationMs = entry.DurationMs, UpdatedUtcTicks = entry.UpdatedUtcTicks
+                }).ToList();
+            Task.Run(() => PlaybackProgressStore.Save(snapshot));
+        }
+
         private void _playerPauseReset()
         {
             if (_playPauseButton != null) _playPauseButton.Text = "▶ / ⏸";
@@ -3432,6 +3661,7 @@ namespace XenaTV.Windows
         private void UpdatePlayerState()
         {
             if (!LibVlcPlayer.Available) return;
+            UpdatePlaybackProgress();
             int state = LibVlcPlayer.State();
             if (state == 1 || state == 2)
             {
