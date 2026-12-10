@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod catalogo;
+mod mpv;
 
 use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Stroke, Vec2};
 use std::{collections::HashSet, path::PathBuf};
@@ -17,6 +18,9 @@ struct XenaTv {
     selecionado: Option<usize>,
     status: String,
     arquivo_lista: Option<String>,
+    player: mpv::MpvPlayer,
+    volume: f32,
+    pausado: bool,
 }
 
 impl Default for XenaTv {
@@ -33,6 +37,9 @@ impl Default for XenaTv {
             selecionado: None,
             status: "Importe uma lista M3U/M3U8 para começar.".into(),
             arquivo_lista: None,
+            player: mpv::MpvPlayer::default(),
+            volume: 85.0,
+            pausado: false,
         };
         app.carregar_estado();
         app
@@ -106,7 +113,10 @@ impl XenaTv {
             self.recentes.insert(0, url);
             self.recentes.truncate(40);
             self.selecionado = Some(indice);
-            self.status = format!("Canal selecionado: {nome}. O mecanismo de reprodução ainda está sendo integrado.");
+            self.status = match self.player.play(&url) {
+                Ok(()) => format!("Solicitação enviada ao mpv: {nome}"),
+                Err(erro) => format!("Canal selecionado: {nome} · {erro}"),
+            };
             self.salvar_estado();
         }
     }
@@ -267,6 +277,30 @@ impl XenaTv {
                     });
                 }
                 ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button(if self.pausado { "▶ Retomar" } else { "Ⅱ Pausar" }).clicked() {
+                        match self.player.alternar_pause() {
+                            Ok(()) => {
+                                self.pausado = !self.pausado;
+                                self.status = if self.pausado { "Pausa solicitada ao mpv.".into() } else { "Retomada solicitada ao mpv.".into() };
+                            }
+                            Err(erro) => self.status = erro,
+                        }
+                    }
+                    if ui.button("■ Parar").clicked() {
+                        match self.player.parar() {
+                            Ok(()) => self.status = "Parada solicitada ao mpv.".into(),
+                            Err(erro) => self.status = erro,
+                        }
+                        self.pausado = false;
+                    }
+                    let volume_alterado = ui.add(
+                        egui::Slider::new(&mut self.volume, 0.0..=100.0).text("Volume")
+                    ).changed();
+                    if volume_alterado {
+                        let _ = self.player.volume(self.volume.round() as u8);
+                    }
+                });
                 ui.label(RichText::new(&self.status).size(11.0).color(Color32::from_rgb(174,169,190)));
             });
     }
@@ -295,6 +329,10 @@ impl XenaTv {
 }
 
 impl eframe::App for XenaTv {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         ctx.set_visuals(egui::Visuals::dark());
@@ -322,11 +360,14 @@ impl eframe::App for XenaTv {
             }
         }
 
+        let video_ativo = self.player.esta_ativo();
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(Color32::from_rgb(4, 5, 10)))
+            .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
             .show(ui, |ui| {
                 let area = ui.max_rect();
-                ui.painter().rect_filled(area, 0.0, Color32::from_rgb(4, 5, 10));
+                if !video_ativo {
+                    ui.painter().rect_filled(area, 0.0, Color32::from_rgb(4, 5, 10));
+                }
 
                 let topo_rect = egui::Rect::from_min_size(
                     area.min + Vec2::new(18.0, 14.0),
@@ -371,7 +412,9 @@ fn main() -> eframe::Result<()> {
             .with_title("XenaTV")
             .with_inner_size([1440.0, 900.0])
             .with_min_inner_size([1024.0, 650.0])
-            .with_fullscreen(true),
+            .with_fullscreen(true)
+            .with_transparent(true)
+            .with_always_on_top(),
         ..Default::default()
     };
     eframe::run_native("XenaTV", options, Box::new(|_cc| Ok(Box::new(app))))
