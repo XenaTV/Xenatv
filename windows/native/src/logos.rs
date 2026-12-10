@@ -96,8 +96,20 @@ impl LogoCache {
         if self.pedidos.send(endereco.to_string()).is_ok() {
             self.pendentes.insert(endereco.to_string());
         } else {
-            self.falhas.insert(endereco.to_string());
+            self.memorizar_falha(endereco.to_string());
         }
+    }
+
+    fn memorizar_falha(&mut self, endereco: String) {
+        if self.falhas.len() >= MAX_FALHAS_MEMORIZADAS {
+            if let Some(mais_antiga) = self.falhas.iter()
+                .min_by_key(|(_, instante)| **instante)
+                .map(|(url, _)| url.clone())
+            {
+                self.falhas.remove(&mais_antiga);
+            }
+        }
+        self.falhas.insert(endereco, Instant::now());
     }
 
     /// Devolve uma referência contada à textura e atualiza sua posição FIFO.
