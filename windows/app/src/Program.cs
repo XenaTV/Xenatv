@@ -1876,6 +1876,7 @@ namespace XenaTV.Windows
                 _playerStatus.ForeColor = Color.FromArgb(183, 174, 198);
             };
             _playerStatus.AutoSize = false; _playerStatus.Width = 450; _playerStatus.Height = 31; _playerStatus.TextAlign = ContentAlignment.MiddleLeft; _playerStatus.ForeColor = Color.FromArgb(183, 174, 198);
+            controls.SizeChanged += delegate { _playerStatus.Width = Math.Max(120, controls.ClientSize.Width - 260); };
             controls.Controls.Add(_playPauseButton); controls.Controls.Add(stop); controls.Controls.Add(_playerStatus);
             player.Controls.Add(controls, 0, 1);
             _status.Dock = DockStyle.Fill; _status.ForeColor = Color.FromArgb(151, 143, 167);
@@ -2266,6 +2267,8 @@ namespace XenaTV.Windows
             {
                 string logPath = AppDiagnostics.Write("player-start", ex, null, item);
                 string detail = AppDiagnostics.SafeSummary(ex, null, item);
+                _playPauseButton.Text = "▶ / ⏸";
+                _playerStatus.ForeColor = Color.FromArgb(224, 137, 137);
                 _playerStatus.Text = "Falha ao iniciar: " + detail;
                 string logNotice = logPath == null ? "\nO log diagnóstico não pôde ser gravado." : "\nDiagnóstico local: " + logPath;
                 MessageBox.Show(this, "O player não iniciou a mídia: " + detail + logNotice,
