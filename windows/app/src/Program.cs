@@ -1627,6 +1627,8 @@ namespace XenaTV.Windows
         private readonly int Gap;
         private IList<CatalogItem> _items = new List<CatalogItem>();
         private readonly Dictionary<string, Image> _artwork = new Dictionary<string, Image>(StringComparer.Ordinal);
+        private readonly Queue<string> _artworkOrder = new Queue<string>();
+        private const int MaxArtworkEntries = 48;
         private readonly HashSet<string> _artworkPending = new HashSet<string>(StringComparer.Ordinal);
         private readonly object _artworkGate = new object();
         private readonly SemaphoreSlim _artworkSlots = new SemaphoreSlim(2, 2);
@@ -1901,7 +1903,30 @@ namespace XenaTV.Windows
                     lock (_artworkGate)
                     {
                         _artworkPending.Remove(url);
-                        if (loaded != null && !IsDisposed && _artwork.Count < 48) _artwork[url] = loaded;
+                        if (loaded != null && !IsDisposed)
+                        {
+                            Image replaced;
+                            if (_artwork.TryGetValue(url, out replaced))
+                            {
+                                _artwork[url] = loaded;
+                                if (!Object.ReferenceEquals(replaced, loaded)) replaced.Dispose();
+                            }
+                            else
+                            {
+                                while (_artwork.Count >= MaxArtworkEntries && _artworkOrder.Count > 0)
+                                {
+                                    string oldest = _artworkOrder.Dequeue();
+                                    Image evicted;
+                                    if (_artwork.TryGetValue(oldest, out evicted))
+                                    {
+                                        _artwork.Remove(oldest);
+                                        evicted.Dispose();
+                                    }
+                                }
+                                _artwork[url] = loaded;
+                                _artworkOrder.Enqueue(url);
+                            }
+                        }
                         else if (loaded != null) loaded.Dispose();
                     }
                     if (slotAcquired) _artworkSlots.Release();
@@ -1922,6 +1947,7 @@ namespace XenaTV.Windows
                 {
                     foreach (Image image in _artwork.Values) image.Dispose();
                     _artwork.Clear();
+                    _artworkOrder.Clear();
                     _artworkPending.Clear();
                 }
             }
