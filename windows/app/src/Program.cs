@@ -1635,6 +1635,7 @@ namespace XenaTV.Windows
         private readonly SemaphoreSlim _artworkSlots = new SemaphoreSlim(2, 2);
         private int _selectedIndex = -1;
         private int _hoverIndex = -1;
+        private int _hoverPreviousIndex = -1;
         private float _hoverProgress;
         private readonly System.Windows.Forms.Timer _hoverTimer = new System.Windows.Forms.Timer();
         public event Action<CatalogItem> ItemActivated;
@@ -1662,13 +1663,12 @@ namespace XenaTV.Windows
             _hoverTimer.Interval = 16;
             _hoverTimer.Tick += delegate
             {
-                float target = _hoverIndex >= 0 ? 1F : 0F;
-                if (Math.Abs(_hoverProgress - target) <= 0.06F)
+                _hoverProgress = Math.Min(1F, _hoverProgress + 0.16F);
+                if (_hoverProgress >= 1F)
                 {
-                    _hoverProgress = target;
+                    _hoverPreviousIndex = -1;
                     _hoverTimer.Stop();
                 }
-                else _hoverProgress += (target - _hoverProgress) * 0.22F;
                 Invalidate();
             };
         }
@@ -1733,7 +1733,9 @@ namespace XenaTV.Windows
                     int index = row * columns + column;
                     if (index >= _items.Count) break;
                     Rectangle card = new Rectangle(Padding.Left + column * StepX, Padding.Top + row * StepY, CardWidth, CardHeight);
-                    DrawCard(e.Graphics, card, _items[index], index == _selectedIndex, index == _hoverIndex ? _hoverProgress : 0F);
+                    float hoverAmount = index == _hoverIndex ? _hoverProgress :
+                        index == _hoverPreviousIndex ? 1F - _hoverProgress : 0F;
+                    DrawCard(e.Graphics, card, _items[index], index == _selectedIndex, hoverAmount);
                 }
             }
             e.Graphics.Restore(state);
@@ -2117,7 +2119,9 @@ namespace XenaTV.Windows
             base.OnMouseMove(e);
             int next = HitTest(e.Location);
             if (next == _hoverIndex) return;
+            _hoverPreviousIndex = _hoverIndex;
             _hoverIndex = next;
+            _hoverProgress = 0F;
             _hoverTimer.Start();
             Invalidate();
         }
@@ -2127,7 +2131,9 @@ namespace XenaTV.Windows
             base.OnMouseLeave(e);
             if (_hoverIndex >= 0)
             {
+                _hoverPreviousIndex = _hoverIndex;
                 _hoverIndex = -1;
+                _hoverProgress = 0F;
                 _hoverTimer.Start();
                 Invalidate();
             }
