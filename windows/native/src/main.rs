@@ -1300,6 +1300,37 @@ mod dpapi_tests {
 
 
 #[cfg(test)]
+mod catalog_cache_tests {
+    use super::*;
+
+    #[test]
+    fn cache_serializa_e_restaura_catalogo_completo_e_indice_de_busca() {
+        let origem = catalogo::Catalogo::from_m3u(
+            "#EXTM3U\n#EXTINF:-1 group-title=\"Filmes | Drama\",Coração de Aço\nhttps://stream.invalid/u/s/token\n#EXTINF:-1 group-title=\"Filmes | Drama\",Coração de Aço\nhttps://stream.invalid/duplicate\n"
+        );
+        let serializado = serializar_cache_catalogo(&origem).expect("cache deve serializar");
+        let restaurado = desserializar_cache_catalogo(&serializado).expect("cache deve restaurar");
+
+        assert_eq!(restaurado.canais.len(), 2);
+        assert_eq!(restaurado.canais[0].url, "https://stream.invalid/u/s/token");
+        assert_eq!(restaurado.canais[1].nome, "Coração de Aço");
+        assert_eq!(restaurado.filtrar("Filmes", "coracao").len(), 2);
+        assert_eq!(restaurado.filtrar("Filmes | Drama", "CORACAO").len(), 2);
+    }
+
+    #[test]
+    fn cache_rejeita_versao_incompativel() {
+        let json = r#"{"versao":99,"canais":[]}"#;
+        assert!(desserializar_cache_catalogo(json).is_err());
+    }
+
+    #[test]
+    fn cache_rejeita_conteudo_corrompido() {
+        assert!(desserializar_cache_catalogo("isto não é json").is_err());
+    }
+}
+
+#[cfg(test)]
 mod volume_config_tests {
     use super::interpretar_volume_configurado;
 
