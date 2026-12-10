@@ -5,8 +5,8 @@ This is an isolated native Windows prototype based on the SaimoWin architecture 
 ## Implemented in this milestone
 - Native fullscreen XenaTV shell with the requested navigation: Buscar, Início, Ao Vivo, Eventos, Filmes e Séries, Favoritos, Jogos and Configurações.
 - Transparent, always-on-top glass overlay designed to sit above the mpv video window.
-- M3U/M3U8 file picker and command-line import for local lists.
-- Parser preserves every entry and original group, duplicate names, channels without a group, quoted metadata with spaces, commas in display names and EXTGRP fallback.
+- M3U/M3U8 file picker (supports selecting multiple files) and command-line import for local lists; imported lists are appended to the current catalog instead of replacing previously loaded entries.
+- Parser preserves entries with EXTINF and standalone stream URLs, original source groups, duplicate names, channels without a group, quoted metadata with spaces, commas in display names, case-insensitive EXTINF/EXTGRP tags and EXTGRP fallback. No artificial channel cap is applied.
 - Original source folders remain available alongside XenaTV category shortcuts; Films and Series are separate filters under the combined Films and Series navigation area.
 - Real folder counts, search across channel names/source groups and virtualized channel rows.
 - Channel selection starts or reuses mpv and sends loadfile through mpv JSON IPC over a Windows named pipe.
