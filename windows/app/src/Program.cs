@@ -2714,7 +2714,10 @@ namespace XenaTV.Windows
             player.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
             player.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
             _video.Dock = DockStyle.Fill; _video.BackColor = Color.Black; _video.Margin = Padding.Empty;
-            _video.DoubleClick += delegate { if (_fullScreenForm != null) CloseFullScreen(true); };
+            _video.DoubleClick += delegate {
+                if (_liveImmersiveMode) ToggleGuideOverlay();
+                else if (_fullScreenForm != null) CloseFullScreen(true);
+            };
             player.Controls.Add(_video, 0, 0);
 
             TableLayoutPanel seekPanel = new TableLayoutPanel {
@@ -2840,6 +2843,7 @@ namespace XenaTV.Windows
 
         private void ToggleFullScreen()
         {
+            if (_liveImmersiveMode) { ToggleGuideOverlay(); return; }
             if (_fullScreenForm != null && !_fullScreenForm.IsDisposed) { CloseFullScreen(true); return; }
             if (!LibVlcPlayer.Available) { _playerStatus.Text = "Inicie uma reprodução antes de abrir a tela cheia."; return; }
             if (_playerLayout == null || _video.IsDisposed) return;
@@ -4789,6 +4793,13 @@ namespace XenaTV.Windows
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
+            if (_liveImmersiveMode && e.KeyCode == Keys.Escape)
+            {
+                ExitLiveGuideToHome();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
             if (e.KeyCode == Keys.F11)
             {
                 ToggleFullScreen();
