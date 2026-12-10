@@ -328,7 +328,7 @@ impl XenaTv {
             self.recentes.truncate(40);
             self.versao_recentes = self.versao_recentes.wrapping_add(1);
             self.selecionado = Some(indice);
-            self.status = match self.player.play(&url) {
+            self.status = match self.player.play(&url, self.volume.round().clamp(0.0, 100.0) as u8) {
                 Ok(()) => format!("Solicitação enviada ao mpv: {nome}"),
                 Err(erro) => format!("Canal selecionado: {nome} · {erro}"),
             };
