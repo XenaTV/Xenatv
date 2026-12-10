@@ -306,6 +306,7 @@ struct XenaTv {
     player: mpv::MpvPlayer,
     logo_cache: logos::LogoCache,
     volume: f32,
+    modo_video: String,
     pausado: bool,
     mutado: bool,
     rolagem_pendente: bool,
@@ -345,6 +346,7 @@ impl Default for XenaTv {
             player: mpv::MpvPlayer::default(),
             logo_cache: logos::LogoCache::default(),
             volume: 85.0,
+            modo_video: "Ajustar".into(),
             pausado: false,
             mutado: false,
             rolagem_pendente: false,
@@ -912,7 +914,12 @@ impl XenaTv {
             self.recentes.truncate(40);
             self.versao_recentes = self.versao_recentes.wrapping_add(1);
             self.selecionado = Some(indice);
-            let status_player = match self.player.play(&url, self.volume.round().clamp(0.0, 100.0) as u8) {
+            let modo_video = self.modo_video.clone();
+            let status_player = match self.player.play(
+                &url,
+                self.volume.round().clamp(0.0, 100.0) as u8,
+                &modo_video,
+            ) {
                 Ok(()) => format!("Solicitação enviada ao mpv: {nome}"),
                 Err(erro) => format!("Canal selecionado: {nome} · {erro}"),
             };
@@ -1351,6 +1358,51 @@ impl XenaTv {
                             self.status = format!("Volume atualizado, mas não foi possível salvá-lo: {erro}");
                         }
                     }
+                });
+                ui.collapsing("Áudio, legendas e imagem", |ui| {
+                    let player_ativo = self.player.esta_ativo();
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.add_enabled(player_ativo, egui::Button::new("♪ Próxima faixa de áudio")).clicked() {
+                            self.status = match self.player.proxima_faixa_audio() {
+                                Ok(()) => "Troca de faixa de áudio solicitada.".into(),
+                                Err(erro) => erro,
+                            };
+                        }
+                        if ui.add_enabled(player_ativo, egui::Button::new("CC Próxima legenda")).clicked() {
+                            self.status = match self.player.proxima_faixa_legenda() {
+                                Ok(()) => "Troca de faixa de legenda solicitada.".into(),
+                                Err(erro) => erro,
+                            };
+                        }
+                        if ui.add_enabled(player_ativo, egui::Button::new("Mostrar/ocultar legendas")).clicked() {
+                            self.status = match self.player.alternar_legendas() {
+                                Ok(()) => "Visibilidade das legendas alterada.".into(),
+                                Err(erro) => erro,
+                            };
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Enquadramento");
+                        let mut novo_modo = self.modo_video.clone();
+                        egui::ComboBox::from_id_salt("xenatv_video_fit_mode")
+                            .selected_text(&self.modo_video)
+                            .show_ui(ui, |ui| {
+                                for nome in ["Ajustar", "Preencher", "Original"] {
+                                    ui.selectable_value(&mut novo_modo, nome.to_string(), nome);
+                                }
+                            });
+                        if novo_modo != self.modo_video {
+                            self.modo_video = novo_modo;
+                            if player_ativo {
+                                self.status = match self.player.definir_modo_video(&self.modo_video) {
+                                    Ok(()) => format!("Enquadramento alterado: {}.", self.modo_video),
+                                    Err(erro) => erro,
+                                };
+                            } else {
+                                self.status = format!("Enquadramento {} será aplicado na próxima reprodução.", self.modo_video);
+                            }
+                        }
+                    });
                 });
                 ui.label(RichText::new(&self.status).size(11.0).color(Color32::from_rgb(174,169,190)));
             });
