@@ -11,6 +11,11 @@ pub struct Catalogo {
     pub canais: Vec<Canal>,
 }
 
+const PASTAS_PADRAO: [&str; 10] = [
+    "TV Aberta", "Filmes e Séries", "Esportes", "Notícias", "Infantil",
+    "Documentários", "Pluto TV", "24 Horas", "Variedades", "Adulto",
+];
+
 impl Catalogo {
     pub fn from_m3u(texto: &str) -> Self {
         let mut canais = Vec::new();
@@ -33,10 +38,19 @@ impl Catalogo {
         Self { canais }
     }
 
+    /// Pastas padrão do produto mais todas as categorias originais encontradas.
+    /// Os grupos de origem nunca são descartados nem renomeados.
     pub fn pastas(&self) -> Vec<(String, usize)> {
         let mut grupos = std::collections::BTreeMap::<String, usize>::new();
+        for nome in PASTAS_PADRAO { grupos.insert(nome.into(), 0); }
         for canal in &self.canais {
-            *grupos.entry(if canal.grupo.trim().is_empty() { "Outros".into() } else { canal.grupo.clone() }).or_default() += 1;
+            let grupo = if canal.grupo.trim().is_empty() { "Outros" } else { &canal.grupo };
+            *grupos.entry(grupo.into()).or_default() += 1;
+            if let Some(padrao) = categoria_padrao(grupo) {
+                if padrao != grupo {
+                    *grupos.entry(padrao.into()).or_default() += 1;
+                }
+            }
         }
         grupos.into_iter().collect()
     }
@@ -44,11 +58,33 @@ impl Catalogo {
     pub fn filtrar(&self, pasta: &str, busca: &str) -> Vec<usize> {
         let termo = busca.trim().to_lowercase();
         self.canais.iter().enumerate().filter_map(|(i, c)| {
-            let pasta_ok = pasta == "Todos os canais" || c.grupo == pasta || (pasta == "Outros" && c.grupo.trim().is_empty());
-            let busca_ok = termo.is_empty() || c.nome.to_lowercase().contains(&termo) || c.grupo.to_lowercase().contains(&termo);
+            let grupo = if c.grupo.trim().is_empty() { "Outros" } else { &c.grupo };
+            let pasta_ok = pasta == "Todos os canais"
+                || grupo == pasta
+                || categoria_padrao(grupo) == Some(pasta);
+            let busca_ok = termo.is_empty()
+                || c.nome.to_lowercase().contains(&termo)
+                || c.grupo.to_lowercase().contains(&termo);
             (pasta_ok && busca_ok).then_some(i)
         }).collect()
     }
+}
+
+/// Classificação auxiliar para as pastas principais. O grupo original continua
+/// disponível como pasta independente, então nenhum agrupamento apaga a origem.
+fn categoria_padrao(grupo: &str) -> Option<&'static str> {
+    let g = grupo.to_lowercase();
+    if g.contains("tv aberta") || g.contains("abertos") || g.contains("aberta") { Some("TV Aberta") }
+    else if g.contains("filme") || g.contains("série") || g.contains("serie") || g.contains("cinema") { Some("Filmes e Séries") }
+    else if g.contains("esporte") || g.contains("sport") || g.contains("futebol") { Some("Esportes") }
+    else if g.contains("notícia") || g.contains("noticia") || g.contains("news") { Some("Notícias") }
+    else if g.contains("infantil") || g.contains("kids") || g.contains("criança") { Some("Infantil") }
+    else if g.contains("document") { Some("Documentários") }
+    else if g.contains("pluto") { Some("Pluto TV") }
+    else if g.contains("24 horas") || g.contains("24h") { Some("24 Horas") }
+    else if g.contains("variedade") || g.contains("variety") { Some("Variedades") }
+    else if g.contains("adult") { Some("Adulto") }
+    else { None }
 }
 
 fn atributo(texto: &str, chave: &str) -> Option<String> {
@@ -72,12 +108,21 @@ mod tests {
         }
         let catalogo = Catalogo::from_m3u(&m3u);
         assert_eq!(catalogo.canais.len(), 350);
-        assert_eq!(catalogo.pastas().len(), 7);
+        assert_eq!(catalogo.pastas().iter().filter(|(n, _)| n.starts_with("Pasta ")).count(), 7);
         assert_eq!(catalogo.filtrar("Todos os canais", "").len(), 350);
     }
 
     #[test]
-    fn canais_sem_grupo_vai_para_outros_e_duplicados_sao_preservados() {
+    fn grupos_originais_e_pastas_padrao_coexistem() {
+        let m3u = "#EXTM3U\n#EXTINF:-1 group-title=\"BR | TV ABERTA\",Band\nhttps://a.invalid/band\n";
+        let catalogo = Catalogo::from_m3u(m3u);
+        assert_eq!(catalogo.filtrar("TV Aberta", "").len(), 1);
+        assert_eq!(catalogo.filtrar("BR | TV ABERTA", "").len(), 1);
+        assert_eq!(catalogo.canais[0].grupo, "BR | TV ABERTA");
+    }
+
+    #[test]
+    fn canais_sem_grupo_e_duplicados_sao_preservados() {
         let m3u = "#EXTM3U\n#EXTINF:-1,Canal X\nhttps://a.invalid/x\n#EXTINF:-1,Canal X\nhttps://b.invalid/x\n";
         let catalogo = Catalogo::from_m3u(m3u);
         assert_eq!(catalogo.canais.len(), 2);
