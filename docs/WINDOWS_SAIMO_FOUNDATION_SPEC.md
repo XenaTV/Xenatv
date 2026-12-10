@@ -1,3 +1,6 @@
+- O catálogo persistido usa AES-256-GCM para o conteúdo e Windows DPAPI (escopo de usuário) apenas para proteger a chave de dados. O cache é um snapshot criptografado; perfis/credenciais de conta de provedores não são persistidos.
+- Logos devem ser carregados apenas para linhas visíveis, com workers limitados, limite de bytes e pixels, miniaturas, cache de texturas limitado e repaint após a conclusão dos downloads.
+
 # XenaTV Windows — experiência Ao Vivo baseada no SaimoTV
 
 ## Objetivo visual
