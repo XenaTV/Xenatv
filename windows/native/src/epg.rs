@@ -120,10 +120,10 @@ enum CampoTexto {
     Categoria,
 }
 
-fn atributo(elemento: &BytesStart<'_>, chave: &[u8]) -> Option<String> {
+fn atributo(elemento: &BytesStart<'_>, chave: &str) -> Option<String> {
     elemento.attributes().filter_map(Result::ok)
         .find(|attr| attr.key.as_ref() == chave)
-        .and_then(|attr| attr.normalized_value().ok().map(|valor| valor.into_owned()))
+        .and_then(|attr| attr.normalized_value(XmlVersion::Implicit1_0).ok().map(|valor| valor.into_owned()))
 }
 
 fn limitar_texto(valor: &mut String, novo: &str) {
@@ -168,29 +168,29 @@ pub fn parsear_xmltv(xml: &str) -> Result<Guia, String> {
     loop {
         match leitor.read_event() {
             Ok(Event::Start(elemento)) => match elemento.name().as_ref() {
-                b"channel" => {
-                    if let Some(id) = atributo(&elemento, b"id") {
+                "channel" => {
+                    if let Some(id) = atributo(&elemento, "id") {
                         canal_atual = Some(CanalEmLeitura { id, ..Default::default() });
                     }
                 }
-                b"programme" => {
-                    let canal_id = atributo(&elemento, b"channel").unwrap_or_default();
-                    let inicio = atributo(&elemento, b"start").and_then(|valor| interpretar_timestamp_xmltv(&valor));
-                    let fim = atributo(&elemento, b"stop").and_then(|valor| interpretar_timestamp_xmltv(&valor));
+                "programme" => {
+                    let canal_id = atributo(&elemento, "channel").unwrap_or_default();
+                    let inicio = atributo(&elemento, "start").and_then(|valor| interpretar_timestamp_xmltv(&valor));
+                    let fim = atributo(&elemento, "stop").and_then(|valor| interpretar_timestamp_xmltv(&valor));
                     programa_atual = Some(ProgramaEmLeitura {
                         canal_id, inicio, fim, ..Default::default()
                     });
                 }
-                b"display-name" if canal_atual.is_some() => campo_atual = Some(CampoTexto::NomeCanal),
-                b"title" if programa_atual.is_some() => campo_atual = Some(CampoTexto::Titulo),
-                b"desc" if programa_atual.is_some() => campo_atual = Some(CampoTexto::Descricao),
-                b"category" if programa_atual.is_some() => campo_atual = Some(CampoTexto::Categoria),
+                "display-name" if canal_atual.is_some() => campo_atual = Some(CampoTexto::NomeCanal),
+                "title" if programa_atual.is_some() => campo_atual = Some(CampoTexto::Titulo),
+                "desc" if programa_atual.is_some() => campo_atual = Some(CampoTexto::Descricao),
+                "category" if programa_atual.is_some() => campo_atual = Some(CampoTexto::Categoria),
                 _ => {}
             },
             Ok(Event::Empty(elemento)) => {
-                if elemento.name().as_ref() == b"icon" {
+                if elemento.name().as_ref() == "icon" {
                     if let Some(canal) = canal_atual.as_mut() {
-                        canal.logo = atributo(&elemento, b"src");
+                        canal.logo = atributo(&elemento, "src");
                     }
                 }
             }
@@ -207,7 +207,7 @@ pub fn parsear_xmltv(xml: &str) -> Result<Guia, String> {
             }
             Ok(Event::CData(texto)) => {
                 if let Some(campo) = campo_atual {
-                    let valor = String::from_utf8_lossy(texto.as_ref());
+                    let valor = texto.xml_content(XmlVersion::Implicit1_0).into_owned();
                     match campo {
                         CampoTexto::NomeCanal => if let Some(canal) = canal_atual.as_mut() { limitar_texto(&mut canal.nome, &valor); },
                         CampoTexto::Titulo => if let Some(programa) = programa_atual.as_mut() { limitar_texto(&mut programa.titulo, &valor); },
@@ -217,8 +217,8 @@ pub fn parsear_xmltv(xml: &str) -> Result<Guia, String> {
                 }
             }
             Ok(Event::End(elemento)) => match elemento.name().as_ref() {
-                b"display-name" | b"title" | b"desc" | b"category" => campo_atual = None,
-                b"channel" => {
+                "display-name" | "title" | "desc" | "category" => campo_atual = None,
+                "channel" => {
                     if let Some(mut canal) = canal_atual.take() {
                         if !canal.id.is_empty() {
                             if canal.nome.trim().is_empty() { canal.nome = canal.id.clone(); }
@@ -230,7 +230,7 @@ pub fn parsear_xmltv(xml: &str) -> Result<Guia, String> {
                         }
                     }
                 }
-                b"programme" => {
+                "programme" => {
                     if let Some(programa) = programa_atual.take() {
                         if total_programas < MAX_PROGRAMMES
                             && !programa.canal_id.is_empty()
