@@ -2534,6 +2534,9 @@ namespace XenaTV.Windows
         private bool _stateLoadFailed;
         private bool _closing;
         private readonly Dictionary<string, Button> _sectionButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
+        private readonly Dictionary<string, float> _navigationProgress = new Dictionary<string, float>(StringComparer.Ordinal);
+        private readonly Dictionary<string, float> _navigationTargets = new Dictionary<string, float>(StringComparer.Ordinal);
+        private readonly Timer _navigationTimer = new Timer();
         private List<CatalogItem> _visible = new List<CatalogItem>();
         private CancellationTokenSource _catalogFilterCancellation;
         private int _catalogRefreshVersion;
@@ -2564,6 +2567,8 @@ namespace XenaTV.Windows
             Font = new Font("Segoe UI", 10F);
             KeyPreview = true;
             _state = new AppState();
+            _navigationTimer.Interval = 16;
+            _navigationTimer.Tick += AnimateNavigationSelection;
             BuildLayout();
             SetImportControls(false);
             _status.Text = "Carregando catálogo local em segundo plano…";
@@ -2788,7 +2793,7 @@ namespace XenaTV.Windows
             FormClosing += delegate {
                 CloseFullScreen(false);
                 _closing = true;
-                _filterTimer.Stop(); _playerTimer.Stop(); _epgUiTimer.Stop();
+                _filterTimer.Stop(); _playerTimer.Stop(); _epgUiTimer.Stop(); _navigationTimer.Stop();
                 if (_epgLoadCancellation != null) { _epgLoadCancellation.Cancel(); _epgLoadCancellation = null; }
                 if (_guideFilterCancellation != null) { _guideFilterCancellation.Cancel(); _guideFilterCancellation = null; }
                 PersistPlaybackProgress(true);
@@ -3851,6 +3856,9 @@ namespace XenaTV.Windows
         {
             Button button = StyledButton(caption, key == _section);
             _sectionButtons[key] = button;
+            float initialSelection = key == _section ? 1F : 0F;
+            _navigationProgress[key] = initialSelection;
+            _navigationTargets[key] = initialSelection;
             button.Width = 198; button.TextAlign = ContentAlignment.MiddleLeft; button.Padding = new Padding(14, 0, 4, 0); button.Click += delegate {
                 CancelEpisodeLoad();
                 _focusedSeriesSourceId = null; _focusedSeriesId = null;
@@ -3861,12 +3869,37 @@ namespace XenaTV.Windows
 
         private void UpdateNavigationSelection()
         {
+            foreach (string key in _sectionButtons.Keys)
+                _navigationTargets[key] = String.Equals(key, _section, StringComparison.Ordinal) ? 1F : 0F;
+            if (_sectionButtons.Count > 0) _navigationTimer.Start();
+        }
+
+        private void AnimateNavigationSelection(object sender, EventArgs e)
+        {
+            bool stillAnimating = false;
             foreach (KeyValuePair<string, Button> entry in _sectionButtons)
             {
-                bool selected = String.Equals(entry.Key, _section, StringComparison.Ordinal);
-                entry.Value.BackColor = selected ? Color.FromArgb(79, 53, 117) : Color.FromArgb(29, 25, 39);
-                entry.Value.FlatAppearance.BorderColor = selected ? Color.FromArgb(132, 92, 184) : Color.FromArgb(57, 49, 70);
+                if (entry.Value == null || entry.Value.IsDisposed) continue;
+                float current = _navigationProgress.ContainsKey(entry.Key) ? _navigationProgress[entry.Key] : 0F;
+                float target = _navigationTargets.ContainsKey(entry.Key) ? _navigationTargets[entry.Key] : 0F;
+                float difference = target - current;
+                if (Math.Abs(difference) < 0.025F) current = target;
+                else { current += difference * 0.24F; stillAnimating = true; }
+                _navigationProgress[entry.Key] = current;
+                entry.Value.BackColor = BlendNavigationColor(Color.FromArgb(29, 25, 39), Color.FromArgb(79, 53, 117), current);
+                entry.Value.FlatAppearance.BorderColor = BlendNavigationColor(Color.FromArgb(57, 49, 70), Color.FromArgb(132, 92, 184), current);
             }
+            if (!stillAnimating) _navigationTimer.Stop();
+        }
+
+        private static Color BlendNavigationColor(Color from, Color to, float amount)
+        {
+            float t = Math.Max(0F, Math.Min(1F, amount));
+            return Color.FromArgb(
+                (int)(from.A + (to.A - from.A) * t),
+                (int)(from.R + (to.R - from.R) * t),
+                (int)(from.G + (to.G - from.G) * t),
+                (int)(from.B + (to.B - from.B) * t));
         }
 
         private Button StyledButton(string text, bool primary)
