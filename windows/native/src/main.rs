@@ -1,10 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod catalogo;
+mod fontes;
 mod mpv;
 
 use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Stroke, Vec2};
-use std::{collections::HashSet, path::PathBuf};
+use std::{
+    collections::HashSet,
+    path::PathBuf,
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
+    time::Duration,
+};
 
 struct XenaTv {
     catalogo: catalogo::Catalogo,
@@ -18,6 +25,8 @@ struct XenaTv {
     selecionado: Option<usize>,
     status: String,
     arquivo_lista: Option<String>,
+    url_fonte: String,
+    importacao_em_andamento: Option<Receiver<Result<(String, String), String>>>,
     player: mpv::MpvPlayer,
     volume: f32,
     pausado: bool,
@@ -37,6 +46,8 @@ impl Default for XenaTv {
             selecionado: None,
             status: "Importe uma lista M3U/M3U8 para começar.".into(),
             arquivo_lista: None,
+            url_fonte: String::new(),
+            importacao_em_andamento: None,
             player: mpv::MpvPlayer::default(),
             volume: 85.0,
             pausado: false,
@@ -82,19 +93,73 @@ impl XenaTv {
         }
     }
 
+    fn aplicar_lista(&mut self, texto: String, nome: String) {
+        self.catalogo = catalogo::Catalogo::from_m3u(&texto);
+        self.arquivo_lista = Some(nome);
+        self.aba = "Ao Vivo".into();
+        self.pasta = "Todos os canais".into();
+        self.selecionado = None;
+        self.status = if self.catalogo.canais.is_empty() {
+            "A lista foi lida, mas não contém canais válidos.".into()
+        } else {
+            format!("Lista importada: {} canais · {} pastas.", self.catalogo.canais.len(), self.catalogo.pastas().len())
+        };
+    }
+
+    fn iniciar_importacao(&mut self, trabalho: impl FnOnce() -> Result<(String, String), String> + Send + 'static) {
+        if self.importacao_em_andamento.is_some() {
+            self.status = "Já existe uma importação em andamento.".into();
+            return;
+        }
+        let (enviar, receber) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = enviar.send(trabalho());
+        });
+        self.importacao_em_andamento = Some(receber);
+        self.status = "Importação em andamento em segundo plano…".into();
+    }
+
     fn importar_arquivo(&mut self, path: PathBuf) {
-        match std::fs::read_to_string(&path) {
-            Ok(texto) => {
-                let novos = catalogo::Catalogo::from_m3u(&texto);
-                let quantidade = novos.canais.len();
-                self.catalogo.canais.extend(novos.canais);
-                self.arquivo_lista = Some(path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| "lista".into()));
-                self.aba = "Ao Vivo".into();
-                self.pasta = "Todos os canais".into();
-                self.selecionado = None;
-                self.status = format!("Lista adicionada: {quantidade} itens · {} no catálogo total · {} pastas.", self.catalogo.canais.len(), self.catalogo.pastas().len());
+        self.iniciar_importacao(move || {
+            let nome = path.file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_else(|| "lista local".into());
+            std::fs::read_to_string(&path)
+                .map(|texto| (texto, nome))
+                .map_err(|erro| format!("Não foi possível abrir a lista: {erro}"))
+        });
+    }
+
+    fn importar_url(&mut self) {
+        let endereco = self.url_fonte.trim().to_string();
+        if endereco.is_empty() {
+            self.status = "Informe o endereço HTTP/HTTPS da sua lista.".into();
+            return;
+        }
+        self.url_fonte.clear();
+        self.iniciar_importacao(move || {
+            fontes::baixar_lista_m3u(&endereco).map(|texto| (texto, "Lista remota".into()))
+        });
+    }
+
+    fn verificar_importacao(&mut self, ctx: &egui::Context) {
+        let resultado = match self.importacao_em_andamento.as_ref() {
+            Some(recebedor) => match recebedor.try_recv() {
+                Ok(resultado) => Some(resultado),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err("A tarefa de importação foi encerrada inesperadamente.".into())),
+            },
+            None => None,
+        };
+        if let Some(resultado) = resultado {
+            self.importacao_em_andamento = None;
+            match resultado {
+                Ok((texto, nome)) => self.aplicar_lista(texto, nome),
+                Err(erro) => self.status = erro,
             }
-            Err(erro) => self.status = format!("Não foi possível abrir a lista: {erro}"),
+        }
+        if self.importacao_em_andamento.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(120));
         }
     }
 
@@ -209,6 +274,23 @@ impl XenaTv {
                 });
                 ui.add_space(6.0);
                 ui.add(egui::TextEdit::singleline(&mut self.busca).hint_text("⌕ Buscar canal em todas as pastas").desired_width(f32::INFINITY));
+                ui.collapsing("＋ Adicionar lista pela internet (M3U/M3U8)", |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.url_fonte)
+                        .hint_text("https://servidor.exemplo/lista.m3u")
+                        .desired_width(f32::INFINITY));
+                    ui.horizontal(|ui| {
+                        let ocupado = self.importacao_em_andamento.is_some();
+                        if ui.add_enabled(!ocupado && !self.url_fonte.trim().is_empty(), egui::Button::new("⇩ Carregar lista")).clicked() {
+                            self.importar_url();
+                        }
+                        if ocupado {
+                            ui.spinner();
+                            ui.label("Baixando e processando…");
+                        } else {
+                            ui.label("O endereço não será salvo em disco.");
+                        }
+                    });
+                });
                 ui.add_space(8.0);
 
                 if self.aba == "Ao Vivo" || self.aba == "Buscar" {
@@ -380,6 +462,8 @@ impl eframe::App for XenaTv {
         if let Some(erro) = self.player.take_error() {
             self.status = format!("Falha na comunicação com o mpv: {erro}");
         }
+
+        self.verificar_importacao(&ctx);
 
         let video_ativo = self.player.esta_ativo();
         egui::CentralPanel::default()
