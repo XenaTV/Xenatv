@@ -321,6 +321,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn normaliza_busca_sem_diferenciar_acentos_ou_caixa() {
+        assert_eq!(normalizar_busca("SÃO LUÍS"), "sao luis");
+        assert_eq!(normalizar_busca("ação e séries"), "acao e series");
+        assert_eq!(normalizar_busca("Coração"), "coracao");
+    }
+
+    #[test]
     fn prepara_indice_de_busca_sem_alterar_nome_e_grupo_exibidos() {
         let catalogo = Catalogo::from_m3u(
             "#EXTM3U\n#EXTINF:-1 group-title=\"Notícias\",TV São Luís\nhttps://a.invalid/tv\n"
