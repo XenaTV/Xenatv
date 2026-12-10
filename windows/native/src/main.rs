@@ -134,6 +134,7 @@ struct XenaTv {
     player: mpv::MpvPlayer,
     volume: f32,
     pausado: bool,
+    mutado: bool,
     rolagem_pendente: bool,
 }
 
@@ -166,6 +167,7 @@ impl Default for XenaTv {
             player: mpv::MpvPlayer::default(),
             volume: 85.0,
             pausado: false,
+            mutado: false,
             rolagem_pendente: false,
         };
         app.carregar_estado();
@@ -750,6 +752,28 @@ impl XenaTv {
                         }
                         self.pausado = false;
                     }
+                    if ui.button("↶ 10s").clicked() {
+                        self.status = match self.player.buscar_relativo(-10) {
+                            Ok(()) => "Recuo solicitado: 10 segundos.".into(),
+                            Err(erro) => erro,
+                        };
+                    }
+                    if ui.button("10s ↷").clicked() {
+                        self.status = match self.player.buscar_relativo(10) {
+                            Ok(()) => "Avanço solicitado: 10 segundos.".into(),
+                            Err(erro) => erro,
+                        };
+                    }
+                    if ui.button(if self.mutado { "🔇 Ativar som" } else { "🔊 Silenciar" }).clicked() {
+                        let novo_estado = !self.mutado;
+                        match self.player.definir_mudo(novo_estado) {
+                            Ok(()) => {
+                                self.mutado = novo_estado;
+                                self.status = if self.mutado { "Áudio silenciado.".into() } else { "Áudio ativado.".into() };
+                            }
+                            Err(erro) => self.status = erro,
+                        }
+                    }
                     let volume_alterado = ui.add(
                         egui::Slider::new(&mut self.volume, 0.0..=100.0).text("Volume")
                     ).changed();
@@ -900,7 +924,8 @@ impl eframe::App for XenaTv {
         ctx.set_visuals(egui::Visuals::dark());
 
         let (f11, tecla_lista, tecla_favorito, tecla_guia, enter,
-            cima, baixo, pagina_cima, pagina_baixo, inicio_lista, fim_lista) = ctx.input(|i| (
+            cima, baixo, pagina_cima, pagina_baixo, inicio_lista, fim_lista,
+            esquerda, direita, espaco, tecla_mudo) = ctx.input(|i| (
             i.key_pressed(egui::Key::F11),
             i.key_pressed(egui::Key::L),
             i.key_pressed(egui::Key::S),
@@ -912,6 +937,10 @@ impl eframe::App for XenaTv {
             i.key_pressed(egui::Key::PageDown),
             i.key_pressed(egui::Key::Home),
             i.key_pressed(egui::Key::End),
+            i.key_pressed(egui::Key::ArrowLeft),
+            i.key_pressed(egui::Key::ArrowRight),
+            i.key_pressed(egui::Key::Space),
+            i.key_pressed(egui::Key::M),
         ));
         if f11 {
             self.tela_cheia = !self.tela_cheia;
@@ -929,6 +958,37 @@ impl eframe::App for XenaTv {
             if fim_lista {
                 let total = self.indices_visiveis().len();
                 if total > 0 { self.selecionar_posicao_visivel(total - 1); }
+            }
+            if esquerda {
+                self.status = match self.player.buscar_relativo(-10) {
+                    Ok(()) => "Recuo solicitado: 10 segundos.".into(),
+                    Err(erro) => erro,
+                };
+            }
+            if direita {
+                self.status = match self.player.buscar_relativo(10) {
+                    Ok(()) => "Avanço solicitado: 10 segundos.".into(),
+                    Err(erro) => erro,
+                };
+            }
+            if espaco {
+                match self.player.alternar_pause() {
+                    Ok(()) => {
+                        self.pausado = !self.pausado;
+                        self.status = if self.pausado { "Pausa solicitada ao mpv.".into() } else { "Retomada solicitada ao mpv.".into() };
+                    }
+                    Err(erro) => self.status = erro,
+                }
+            }
+            if tecla_mudo {
+                let novo_estado = !self.mutado;
+                match self.player.definir_mudo(novo_estado) {
+                    Ok(()) => {
+                        self.mutado = novo_estado;
+                        self.status = if self.mutado { "Áudio silenciado.".into() } else { "Áudio ativado.".into() };
+                    }
+                    Err(erro) => self.status = erro,
+                }
             }
             if enter {
                 if let Some(indice) = self.selecionado { self.registrar_recente(indice); }
