@@ -1,0 +1,32 @@
+name: XenaTV Windows Native CI
+
+on:
+  push:
+    branches: [windows-saimo-foundation]
+    paths:
+      - "windows/native/**"
+      - ".github/workflows/windows-native.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "windows/native/**"
+      - ".github/workflows/windows-native.yml"
+  workflow_dispatch:
+
+jobs:
+  windows-native:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows/native
+      - name: Run catalog tests
+        working-directory: windows/native
+        run: cargo test --locked
+      - name: Check Windows native application
+        working-directory: windows/native
+        run: cargo check --locked
