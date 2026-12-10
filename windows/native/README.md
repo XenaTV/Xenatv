@@ -6,6 +6,8 @@ This is an isolated native Windows prototype based on the SaimoWin architecture 
 - Native fullscreen XenaTV shell with the requested navigation: Buscar, Início, Ao Vivo, Eventos, Filmes e Séries, Favoritos, Jogos and Configurações.
 - Transparent, always-on-top glass overlay designed to sit above the mpv video window.
 - M3U/M3U8 file picker (supports selecting multiple files) and command-line import for local lists; imported lists are appended to the current catalog instead of replacing previously loaded entries.
+- Remote M3U/M3U8 import over HTTP/HTTPS runs off the UI thread, with connect/read timeouts and a 128 MB cap; source addresses are not persisted.
+- Xtream Codes connection requests an M3U Plus playlist using server, username and password. Credentials are session-only, the password field clears at request start, errors do not echo credentials, and redirects are disabled on credential-bearing requests. Prefer HTTPS.
 - Parser preserves entries with EXTINF and standalone stream URLs, original source groups, duplicate names, channels without a group, quoted metadata with spaces, commas in display names, case-insensitive EXTINF/EXTGRP tags and EXTGRP fallback. No artificial channel cap is applied.
 - Original source folders remain available alongside XenaTV category shortcuts; Films and Series are separate filters under the combined Films and Series navigation area.
 - Real folder counts, search across channel names/source groups and virtualized channel rows.
