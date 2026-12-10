@@ -1301,9 +1301,9 @@ namespace XenaTV.Windows
 
     internal sealed class CatalogCardGrid : ScrollableControl
     {
-        private const int CardWidth = 205;
-        private const int CardHeight = 270;
-        private const int Gap = 18;
+        private const int CardWidth = 190;
+        private const int CardHeight = 258;
+        private const int Gap = 16;
         private IList<CatalogItem> _items = new List<CatalogItem>();
         private readonly Dictionary<string, Image> _artwork = new Dictionary<string, Image>(StringComparer.Ordinal);
         private readonly HashSet<string> _artworkPending = new HashSet<string>(StringComparer.Ordinal);
@@ -1397,8 +1397,8 @@ namespace XenaTV.Windows
 
         private void DrawCard(Graphics graphics, Rectangle bounds, CatalogItem item, bool selected, bool hovered)
         {
-            Rectangle poster = new Rectangle(bounds.X + 1, bounds.Y + 1, bounds.Width - 2, 167);
-            Rectangle information = new Rectangle(bounds.X + 1, bounds.Y + 165, bounds.Width - 2, bounds.Height - 166);
+            Rectangle poster = new Rectangle(bounds.X + 1, bounds.Y + 1, bounds.Width - 2, 155);
+            Rectangle information = new Rectangle(bounds.X + 1, bounds.Y + 153, bounds.Width - 2, bounds.Height - 154);
             Color accent = TypeColor(item.Type);
             using (GraphicsPath path = Rounded(bounds, 13))
             using (LinearGradientBrush cardFill = new LinearGradientBrush(bounds, Color.FromArgb(30, 26, 39), Color.FromArgb(18, 16, 25), 90F))
@@ -1775,7 +1775,7 @@ namespace XenaTV.Windows
         private void BuildLayout()
         {
             TableLayoutPanel root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = BackColor };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Controls.Add(root);
 
@@ -1792,7 +1792,7 @@ namespace XenaTV.Windows
             root.Controls.Add(header, 0, 0);
 
             TableLayoutPanel body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = BackColor };
-            body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 220));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 204));
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             root.Controls.Add(body, 0, 1);
 
@@ -1803,7 +1803,7 @@ namespace XenaTV.Windows
             AddNav(nav, "SÉRIES", "Series");
             AddNav(nav, "TODOS OS ITENS", "All");
             Button sources = StyledButton("FONTES E LISTAS", false);
-            sources.Width = 188; sources.Click += delegate { ShowSources(); };
+            sources.Width = 178; sources.Click += delegate { ShowSources(); };
             nav.Controls.Add(sources);
             sidebar.Controls.Add(nav);
             Label sidebarNote = new Label { Dock = DockStyle.Bottom, Height = 58, Text = "Importações protegidas na conta atual do Windows.", ForeColor = Color.FromArgb(143, 135, 159), Font = new Font("Segoe UI", 8.5F) };
@@ -1811,10 +1811,10 @@ namespace XenaTV.Windows
             body.Controls.Add(sidebar, 0, 0);
 
             TableLayoutPanel content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(22, 12, 22, 12) };
-            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
-            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 116));
-            content.RowStyles.Add(new RowStyle(SizeType.Percent, 43));
-            content.RowStyles.Add(new RowStyle(SizeType.Percent, 57));
+            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
+            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 124));
+            content.RowStyles.Add(new RowStyle(SizeType.Percent, 58));
+            content.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
             body.Controls.Add(content, 1, 0);
 
             FlowLayoutPanel toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 5, 0, 4) };
@@ -1931,7 +1931,7 @@ namespace XenaTV.Windows
         {
             Button button = StyledButton(caption, key == "Live");
             _sectionButtons[key] = button;
-            button.Width = 188; button.Click += delegate {
+            button.Width = 178; button.Click += delegate {
                 CancelEpisodeLoad();
                 _focusedSeriesSourceId = null; _focusedSeriesId = null;
                 _section = key; _sectionTitle.Text = caption; UpdateNavigationSelection(); RefreshCatalogAsync(true);
