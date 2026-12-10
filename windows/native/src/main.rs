@@ -641,7 +641,7 @@ impl eframe::App for XenaTv {
         }
 
         // L/G/S/Enter são atalhos globais apenas quando nenhum campo recebe texto.
-        if !ctx.wants_keyboard_input() {
+        if !ctx.egui_wants_keyboard_input() {
             if tecla_lista || tecla_guia { self.lista_visivel = !self.lista_visivel; }
             if enter {
                 if let Some(indice) = self.selecionado { self.registrar_recente(indice); }
