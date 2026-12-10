@@ -1667,6 +1667,16 @@ namespace XenaTV.Windows
             Invalidate();
         }
 
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (_hoverIndex >= 0)
+            {
+                _hoverIndex = -1;
+                Invalidate();
+            }
+        }
+
         protected override void OnKeyDown(KeyEventArgs e)
         {
             int next = _selectedIndex < 0 ? 0 : _selectedIndex;
