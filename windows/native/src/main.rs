@@ -13,6 +13,55 @@ use std::{
     time::Duration,
 };
 
+const ESTADO_MAGIC: &[u8] = b"XENATV-DPAPI-1\0";
+
+fn ler_estado_protegido(path: &std::path::Path) -> (Option<String>, bool) {
+    if !path.exists() { return (None, false); }
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(_) => return (None, true),
+    };
+    if !bytes.starts_with(ESTADO_MAGIC) { return (None, true); }
+
+    #[cfg(windows)]
+    {
+        match windows_dpapi::decrypt_data(&bytes[ESTADO_MAGIC.len()..], windows_dpapi::Scope::User, None) {
+            Ok(plano) => (String::from_utf8(plano).ok(), false),
+            Err(_) => (None, true),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        (None, true)
+    }
+}
+
+fn gravar_estado_protegido(path: &std::path::Path, texto: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let protegido = windows_dpapi::encrypt_data(texto.as_bytes(), windows_dpapi::Scope::User, None)
+            .map_err(|erro| format!("Falha ao proteger dados locais: {erro}"))?;
+        let mut bytes = ESTADO_MAGIC.to_vec();
+        bytes.extend_from_slice(&protegido);
+
+        let temporario = path.with_extension("tmp");
+        std::fs::write(&temporario, bytes)
+            .map_err(|erro| format!("Falha ao gravar dados protegidos: {erro}"))?;
+        if path.exists() {
+            std::fs::remove_file(path)
+                .map_err(|erro| format!("Falha ao atualizar dados protegidos: {erro}"))?;
+        }
+        std::fs::rename(&temporario, path)
+            .map_err(|erro| format!("Falha ao finalizar dados protegidos: {erro}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (path, texto);
+        Err("A proteção de estado DPAPI está disponível somente no Windows.".into())
+    }
+}
+
 struct XenaTv {
     catalogo: catalogo::Catalogo,
     pastas_cache: Arc<Vec<(String, usize)>>,
@@ -80,11 +129,38 @@ impl XenaTv {
 
     fn carregar_estado(&mut self) {
         let pasta = Self::pasta_dados();
-        if let Ok(texto) = std::fs::read_to_string(pasta.join("favorites.txt")) {
+        let fav_dat = pasta.join("favorites.dat");
+        let recent_dat = pasta.join("recent.dat");
+        let fav_legacy = pasta.join("favorites.txt");
+        let recent_legacy = pasta.join("recent.txt");
+
+        let (favoritos, erro_fav) = ler_estado_protegido(&fav_dat);
+        let (recentes, erro_recent) = ler_estado_protegido(&recent_dat);
+
+        if let Some(texto) = favoritos {
             self.favoritos = texto.lines().filter(|s| !s.trim().is_empty()).map(str::to_string).collect();
+        } else if !fav_dat.exists() {
+            if let Ok(texto) = std::fs::read_to_string(&fav_legacy) {
+                self.favoritos = texto.lines().filter(|s| !s.trim().is_empty()).map(str::to_string).collect();
+            }
         }
-        if let Ok(texto) = std::fs::read_to_string(pasta.join("recent.txt")) {
+
+        if let Some(texto) = recentes {
             self.recentes = texto.lines().filter(|s| !s.trim().is_empty()).map(str::to_string).take(40).collect();
+        } else if !recent_dat.exists() {
+            if let Ok(texto) = std::fs::read_to_string(&recent_legacy) {
+                self.recentes = texto.lines().filter(|s| !s.trim().is_empty()).map(str::to_string).take(40).collect();
+            }
+        }
+
+        if ((!fav_dat.exists() && fav_legacy.exists()) || (!recent_dat.exists() && recent_legacy.exists()))
+            && !erro_fav && !erro_recent
+        {
+            self.salvar_estado();
+            if fav_dat.exists() && recent_dat.exists() {
+                let _ = std::fs::remove_file(fav_legacy);
+                let _ = std::fs::remove_file(recent_legacy);
+            }
         }
     }
 
@@ -95,8 +171,8 @@ impl XenaTv {
         }
         let mut favoritos: Vec<_> = self.favoritos.iter().cloned().collect();
         favoritos.sort();
-        let _ = std::fs::write(pasta.join("favorites.txt"), favoritos.join("\n"));
-        let _ = std::fs::write(pasta.join("recent.txt"), self.recentes.join("\n"));
+        let _ = gravar_estado_protegido(&pasta.join("favorites.dat"), &favoritos.join("\n"));
+        let _ = gravar_estado_protegido(&pasta.join("recent.dat"), &self.recentes.join("\n"));
     }
 
     fn abrir_lista_de_teste_local(&mut self) {
@@ -106,17 +182,19 @@ impl XenaTv {
     }
 
     fn aplicar_lista(&mut self, texto: String, nome: String) {
-        self.catalogo = catalogo::Catalogo::from_m3u(&texto);
+        let nova = catalogo::Catalogo::from_m3u(&texto);
+        let quantidade_nova = nova.canais.len();
+        self.catalogo.canais.extend(nova.canais);
         self.pastas_cache = Arc::new(self.catalogo.pastas());
         self.versao_catalogo = self.versao_catalogo.wrapping_add(1);
         self.arquivo_lista = Some(nome);
         self.aba = "Ao Vivo".into();
         self.pasta = "Todos os canais".into();
         self.selecionado = None;
-        self.status = if self.catalogo.canais.is_empty() {
+        self.status = if quantidade_nova == 0 {
             "A lista foi lida, mas não contém canais válidos.".into()
         } else {
-            format!("Lista importada: {} canais · {} pastas.", self.catalogo.canais.len(), self.catalogo.pastas().len())
+            format!("Lista adicionada: {quantidade_nova} itens novos · {} no catálogo · {} pastas.", self.catalogo.canais.len(), self.pastas_cache.len())
         };
     }
 
@@ -134,13 +212,19 @@ impl XenaTv {
     }
 
     fn importar_arquivo(&mut self, path: PathBuf) {
+        self.importar_arquivos(vec![path]);
+    }
+
+    fn importar_arquivos(&mut self, paths: Vec<PathBuf>) {
         self.iniciar_importacao(move || {
-            let nome = path.file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_else(|| "lista local".into());
-            std::fs::read_to_string(&path)
-                .map(|texto| (texto, nome))
-                .map_err(|erro| format!("Não foi possível abrir a lista: {erro}"))
+            let quantidade = paths.len();
+            let mut conteudos = Vec::with_capacity(quantidade);
+            for path in paths {
+                let conteudo = std::fs::read_to_string(&path)
+                    .map_err(|erro| format!("Não foi possível abrir uma das listas: {erro}"))?;
+                conteudos.push(conteudo);
+            }
+            Ok((conteudos.join("\n"), format!("{quantidade} lista(s) local(is)")))
         });
     }
 
@@ -178,16 +262,16 @@ impl XenaTv {
     }
 
     fn escolher_lista(&mut self) {
-        let arquivos = rfd::FileDialog::new()
+        if self.importacao_em_andamento.is_some() {
+            self.status = "Aguarde a importação atual terminar antes de adicionar outras listas.".into();
+            return;
+        }
+        if let Some(arquivos) = rfd::FileDialog::new()
             .add_filter("Listas M3U", &["m3u", "m3u8"])
-            .pick_files();
-        if let Some(arquivos) = arquivos {
-            let total = arquivos.len();
-            for path in arquivos {
-                self.importar_arquivo(path);
-            }
-            if total > 1 {
-                self.status = format!("{total} listas processadas · {} itens no catálogo.", self.catalogo.canais.len());
+            .pick_files()
+        {
+            if !arquivos.is_empty() {
+                self.importar_arquivos(arquivos);
             }
         }
     }
@@ -304,7 +388,8 @@ impl XenaTv {
                     };
                     ui.heading(RichText::new(titulo).color(Color32::WHITE));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("＋ Importar lista").clicked() { self.escolher_lista(); }
+                        let ocupado = self.importacao_em_andamento.is_some();
+                        if ui.add_enabled(!ocupado, egui::Button::new("＋ Importar lista")).clicked() { self.escolher_lista(); }
                         ui.label(RichText::new(format!("{} canais", self.catalogo.canais.len())).color(Color32::from_rgb(190,177,220)));
                     });
                 });
