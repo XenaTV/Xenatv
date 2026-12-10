@@ -3508,6 +3508,8 @@ namespace XenaTV.Windows
                     "URL Xtream codifica senha em segmento separado", ref failures);
                 AppState episodeState = new AppState {
                     Sources = new List<Source> { xtream, new Source { Id = "other-source", Kind = "XTREAM" } },
+                    FavoriteItemKeys = new List<string> { "saved-favorite" },
+                    RecentItemKeys = new List<string> { "saved-recent" },
                     Items = new List<CatalogItem> {
                         new CatalogItem { SourceId = xtream.Id, ParentId = "series-301", ProviderId = "episode-old-a", Type = "Episode" },
                         new CatalogItem { SourceId = "other-source", ParentId = "series-301", ProviderId = "episode-b", Type = "Episode" }
@@ -3517,10 +3519,14 @@ namespace XenaTV.Windows
                 Check(mergedEpisodes.Items.Count == 2 && mergedEpisodes.Items.Any(i => i.SourceId == "other-source" && i.ProviderId == "episode-b") &&
                     mergedEpisodes.Items.Any(i => i.SourceId == xtream.Id && i.ProviderId == "401"),
                     "substituição de episódios mantém outra fonte com o mesmo series_id", ref failures);
+                Check(mergedEpisodes.FavoriteItemKeys.Contains("saved-favorite") && mergedEpisodes.RecentItemKeys.Contains("saved-recent"),
+                    "carregamento de episódios preserva favoritos e recentes", ref failures);
                 CatalogItem uncertain = new CatalogItem { Id = "same-id", SourceId = "source-a", Name = "Item ambíguo", Type = "Unknown", Url = "https://example.test/item/1", Category = "Diversos", UserAgent = "agent", Referer = "referer" };
                 CatalogItem otherSource = new CatalogItem { Id = "same-id", SourceId = "source-b", Name = "Outro item", Type = "Unknown", Url = "https://example.test/item/1" };
                 AppState classificationState = new AppState {
                     Sources = new List<Source> { new Source { Id = "source-a" }, new Source { Id = "source-b" } },
+                    FavoriteItemKeys = new List<string> { "saved-favorite" },
+                    RecentItemKeys = new List<string> { "saved-recent" },
                     Items = new List<CatalogItem> { uncertain, otherSource }
                 };
                 AppState classified = CatalogReclassification.ChangeType(classificationState, uncertain, "Movie");
@@ -3529,6 +3535,8 @@ namespace XenaTV.Windows
                 Check(classificationState.Items[0].Type == "Unknown" && classified.Items[0].Url == uncertain.Url &&
                     classified.Items[0].UserAgent == uncertain.UserAgent && classified.Items[0].Referer == uncertain.Referer,
                     "reclassificação é transacional e preserva URL e cabeçalhos", ref failures);
+                Check(classified.FavoriteItemKeys.Contains("saved-favorite") && classified.RecentItemKeys.Contains("saved-recent"),
+                    "reclassificação preserva favoritos e recentes do guia", ref failures);
                 bool invalidClassificationRejected = false;
                 try { CatalogReclassification.ChangeType(classificationState, uncertain, "Series"); }
                 catch (InvalidOperationException) { invalidClassificationRejected = true; }
@@ -3651,6 +3659,14 @@ namespace XenaTV.Windows
             finally { if (File.Exists(path)) File.Delete(path); }
         }
 
+        private static void WriteProtectedTestJson(BinaryWriter writer, string json)
+        {
+            byte[] clear = Encoding.UTF8.GetBytes(json ?? "");
+            byte[] protectedBytes = ProtectedData.Protect(clear, null, DataProtectionScope.CurrentUser);
+            writer.Write(protectedBytes.Length);
+            writer.Write(protectedBytes);
+        }
+
         private static void AppStoreChunkTests(ref int failures)
         {
             string path = Path.Combine(Path.GetTempPath(), "xenatv-chunked-" + Guid.NewGuid().ToString("N") + ".dpapi");
@@ -3679,6 +3695,32 @@ namespace XenaTV.Windows
                     "armazenamento DPAPI preserva favoritos e canais recentes do guia", ref failures);
                 Check(!Encoding.UTF8.GetString(File.ReadAllBytes(path)).Contains("chunk-secret"),
                     "armazenamento em blocos não expõe segredos em texto", ref failures);
+
+                string v2Path = Path.Combine(Path.GetTempPath(), "xenatv-chunked-v2-" + Guid.NewGuid().ToString("N") + ".dpapi");
+                try
+                {
+                    AppState v2State = new AppState {
+                        Sources = new List<Source> { new Source { Id = "v2-source", Name = "Formato antigo" } },
+                        Items = new List<CatalogItem> { new CatalogItem { Id = "v2-item", SourceId = "v2-source", Name = "V2", Type = "Live" } }
+                    };
+                    using (FileStream stream = new FileStream(v2Path, FileMode.Create, FileAccess.Write, FileShare.None))
+                    using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
+                    {
+                        writer.Write(Encoding.ASCII.GetBytes("XENATV02"));
+                        writer.Write(2);
+                        WriteProtectedTestJson(writer, new JavaScriptSerializer().Serialize(v2State.Sources));
+                        writer.Write(v2State.Items.Count);
+                        writer.Write(1);
+                        writer.Write(1);
+                        WriteProtectedTestJson(writer, new JavaScriptSerializer().Serialize(v2State.Items));
+                    }
+                    AppState v2Restored = AppStore.LoadFromPath(v2Path);
+                    v2Restored.Normalize();
+                    Check(v2Restored.Items.Count == 1 && v2Restored.Items[0].Id == "v2-item" &&
+                        v2Restored.FavoriteItemKeys.Count == 0 && v2Restored.RecentItemKeys.Count == 0,
+                        "armazenamento em blocos v2 continua compatível com catálogos anteriores", ref failures);
+                }
+                finally { try { if (File.Exists(v2Path)) File.Delete(v2Path); } catch { } }
 
                 byte[] legacyClear = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(original));
                 File.WriteAllBytes(path, ProtectedData.Protect(legacyClear, null, DataProtectionScope.CurrentUser));
