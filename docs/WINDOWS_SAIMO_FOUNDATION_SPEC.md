@@ -47,6 +47,8 @@ As categorias padrão não são um filtro que exclui grupos desconhecidos: toda 
 - Não descartar canais apenas porque compartilham o mesmo nome. Preservar entradas de fontes diferentes quando representam opções/fontes distintas; remover somente duplicatas comprovadas pela identidade da mesma origem/entrada.
 - Uma pasta Todos deve permitir localizar qualquer canal importado. Categorias e pesquisa são filtros de visualização, não exclusões do catálogo.
 - Logos e metadados devem carregar em segundo plano, com concorrência limitada, cache e limites de tamanho.
+- Importação local e por URL HTTP/HTTPS deve acontecer fora da thread da interface, com timeout, limite de tamanho e mensagens de erro que não exponham credenciais presentes na URL.
+- A pesquisa deve atravessar todas as pastas quando houver um termo digitado; os índices filtrados e as contagens das pastas devem ser armazenados em cache e invalidados apenas quando os dados ou filtros mudarem.
 - EPG/programa atual só aparece quando houver dados válidos associados; não inventar programação nem status de disponibilidade.
 - Erros, canais sem EPG e canais sem logo não podem fazer a entrada desaparecer.
 
