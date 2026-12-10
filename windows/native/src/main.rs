@@ -118,19 +118,45 @@ impl XenaTv {
 }
 
 impl eframe::App for XenaTv {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
         ctx.set_visuals(egui::Visuals::dark());
         if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
             self.tela_cheia = !self.tela_cheia;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.tela_cheia));
         }
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::from_rgb(4,5,10))).show(ctx, |ui| {
-            let area = ui.max_rect();
-            ui.painter().rect_filled(area, 0.0, Color32::from_rgb(4,5,10));
-            // O vídeo real será conectado ao backend mpv nesta fundação; não mostramos conteúdo fictício.
-            ui.allocate_ui_at_rect(egui::Rect::from_min_size(area.min + Vec2::new(18.0,14.0), Vec2::new(area.width()-36.0,56.0)), |ui| self.topo(ui));
-            ui.allocate_ui_at_rect(egui::Rect::from_min_size(area.min + Vec2::new(18.0,82.0), Vec2::new(440.0,(area.height()-100.0).max(220.0))), |ui| self.painel_canais(ui));
-        });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(Color32::from_rgb(4, 5, 10)))
+            .show(ui, |ui| {
+                let area = ui.max_rect();
+                ui.painter().rect_filled(area, 0.0, Color32::from_rgb(4, 5, 10));
+
+                // O vídeo real será conectado ao backend mpv nesta fundação; não mostramos conteúdo fictício.
+                let topo_rect = egui::Rect::from_min_size(
+                    area.min + Vec2::new(18.0, 14.0),
+                    Vec2::new((area.width() - 36.0).max(100.0), 56.0),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .id_salt("xenatv_top_navigation")
+                        .max_rect(topo_rect)
+                        .layout(Layout::top_down(Align::Min)),
+                    |ui| self.topo(ui),
+                );
+
+                let painel_rect = egui::Rect::from_min_size(
+                    area.min + Vec2::new(18.0, 82.0),
+                    Vec2::new(440.0, (area.height() - 100.0).max(220.0)),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .id_salt("xenatv_channel_overlay")
+                        .max_rect(painel_rect)
+                        .layout(Layout::top_down(Align::Min)),
+                    |ui| self.painel_canais(ui),
+                );
+            });
     }
 }
 
