@@ -19,12 +19,13 @@ pub fn baixar_lista_m3u(endereco: &str) -> Result<String, String> {
         .user_agent(concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION")))
         .redirect(reqwest::redirect::Policy::limited(5))
         .build()
-        .map_err(|erro| format!("Não foi possível preparar a conexão: {erro}"))?;
+        .map_err(|_| "Não foi possível preparar a conexão segura.".to_string())?;
 
     let resposta = cliente.get(url).send()
-        .map_err(|erro| format!("Falha ao acessar a fonte. Verifique o endereço e a conexão: {erro}"))?
-        .error_for_status()
-        .map_err(|erro| format!("O servidor recusou a lista ou retornou um erro HTTP: {erro}"))?;
+        .map_err(|_| "Falha de rede ao acessar a fonte. Verifique a conexão e tente novamente.".to_string())?;
+    if !resposta.status().is_success() {
+        return Err(format!("O servidor respondeu com HTTP {}.", resposta.status().as_u16()));
+    }
 
     if resposta.content_length().is_some_and(|tamanho| tamanho > TAMANHO_MAXIMO_LISTA) {
         return Err("A lista ultrapassa o limite de segurança de 128 MB.".into());
@@ -33,7 +34,7 @@ pub fn baixar_lista_m3u(endereco: &str) -> Result<String, String> {
     let mut bytes = Vec::new();
     resposta.take(TAMANHO_MAXIMO_LISTA + 1)
         .read_to_end(&mut bytes)
-        .map_err(|erro| format!("Não foi possível ler a lista recebida: {erro}"))?;
+        .map_err(|_| "A conexão foi interrompida durante a leitura da lista.".to_string())?;
 
     if bytes.len() as u64 > TAMANHO_MAXIMO_LISTA {
         return Err("A lista ultrapassa o limite de segurança de 128 MB.".into());
