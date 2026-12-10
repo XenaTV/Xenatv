@@ -103,7 +103,7 @@ impl Catalogo {
     /// Os grupos de origem nunca são descartados nem renomeados.
     pub fn pastas(&self) -> Vec<(String, usize)> {
         let mut contagens = std::collections::HashMap::<String, usize>::new();
-        for canal in &self.canais {
+        for canal in self.canais.iter() {
             let grupo = if canal.grupo.trim().is_empty() { "Outros" } else { &canal.grupo };
             *contagens.entry(grupo.into()).or_default() += 1;
 
