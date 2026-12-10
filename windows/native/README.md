@@ -17,7 +17,7 @@ This is an isolated native Windows prototype based on the SaimoWin architecture 
 - Pause/resume, stop and volume commands are serialized through a background IPC worker; changing streams keeps the chosen volume.
 - IPC failures are returned to the UI status. A queued load command is not treated as proof that a stream is already playing.
 - Favorites and up to 40 recently selected channel URLs persist under `%LOCALAPPDATA%/XenaTV/WindowsNative`, encrypted with Windows DPAPI for the current user. Legacy plaintext state is migrated when possible; writes use a temporary file and a recoverable backup, and persistence failures are surfaced to the UI.
-- Keyboard navigation for TV use: Arrow Up/Down move one item, Page Up/Down move ten, Home/End jump to list boundaries and Enter opens the selected item; L/G show or hide the guide, S favorites the selected item and F11 toggles fullscreen. Shortcuts do not steal keystrokes while a text input is focused.
+- Keyboard navigation for TV use: Arrow Up/Down move one item, Page Up/Down move ten, Home/End jump to list boundaries and Enter opens the selected item; Arrow Left/Right seek 10 seconds, Space pauses/resumes, M toggles mute, L/G show or hide the guide, S favorites the selected item and F11 toggles fullscreen. Shortcuts do not steal keystrokes while a text input is focused.
 
 ## mpv requirement
 The native prototype does not bundle mpv. It searches for mpv.exe beside the app, in an mpv subfolder, in common install folders and on PATH. You can explicitly configure the executable with the XENATV_MPV_PATH environment variable. Install a Windows build of mpv before testing playback.
