@@ -2471,6 +2471,10 @@ namespace XenaTV.Windows
         private readonly HashSet<string> _guideLogoPending = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _guideLogoLoaded = new HashSet<string>(StringComparer.Ordinal);
         private readonly SemaphoreSlim _guideLogoSlots = new SemaphoreSlim(2, 2);
+        private readonly Timer _epgUiTimer = new Timer();
+        private CancellationTokenSource _epgLoadCancellation;
+        private Dictionary<string, List<EpgProgram>> _epgByChannel = new Dictionary<string, List<EpgProgram>>(StringComparer.OrdinalIgnoreCase);
+        private bool _epgLoading;
         private string _guideActiveCategory = "Todos";
         private CatalogItem _guideSelectedItem;
         private List<CatalogItem> _guideFilteredItems = new List<CatalogItem>();
@@ -2537,6 +2541,9 @@ namespace XenaTV.Windows
             _playerTimer.Interval = 500;
             _playerTimer.Tick += delegate { UpdatePlayerState(); };
             _playerTimer.Start();
+            _epgUiTimer.Interval = 60000;
+            _epgUiTimer.Tick += delegate { if (_section == "Live") UpdateGuidePreview(); };
+            _epgUiTimer.Start();
             ApplySectionLayout();
         }
 
@@ -2746,7 +2753,8 @@ namespace XenaTV.Windows
             FormClosing += delegate {
                 CloseFullScreen(false);
                 _closing = true;
-                _filterTimer.Stop(); _playerTimer.Stop();
+                _filterTimer.Stop(); _playerTimer.Stop(); _epgUiTimer.Stop();
+                if (_epgLoadCancellation != null) { _epgLoadCancellation.Cancel(); _epgLoadCancellation = null; }
                 if (_guideFilterCancellation != null) { _guideFilterCancellation.Cancel(); _guideFilterCancellation = null; }
                 PersistPlaybackProgress(true);
                 _catalogRefreshVersion++;
@@ -3517,7 +3525,7 @@ namespace XenaTV.Windows
             {
                 _guidePreviewTitle.Text = "PRÉVIA DO CANAL";
                 _guideFavoriteButton.Text = "☆ FAVORITAR";
-                _guideEpgStatus.Text = "Selecione um canal para assistir. A programação depende de dados EPG da fonte.";
+                _guideEpgStatus.Text = "Selecione um canal. O guia de programação usa o XMLTV configurado na fonte.";
                 return;
             }
             _guidePreviewTitle.Text = _guideSelectedItem.Name ?? "Canal selecionado";
@@ -3525,7 +3533,70 @@ namespace XenaTV.Windows
                 ? "★ REMOVER DOS FAVORITOS" : "☆ ADICIONAR AOS FAVORITOS";
             _guideEpgStatus.Text = "Categoria: " +
                 (String.IsNullOrWhiteSpace(_guideSelectedItem.Category) ? "Outros" : _guideSelectedItem.Category) +
-                "  ·  Programação: indisponível sem dados EPG da fonte.";
+                "  ·  " + BuildEpgSummary(_guideSelectedItem);
+        }
+
+        private string BuildEpgSummary(CatalogItem item)
+        {
+            if (item == null || String.IsNullOrWhiteSpace(item.TvgId))
+                return "Canal sem tvg-id; não foi possível associar a programação XMLTV.";
+            if (_epgLoading) return "Carregando programação XMLTV…";
+            List<EpgProgram> programs;
+            if (!_epgByChannel.TryGetValue(item.TvgId.Trim(), out programs) || programs == null || programs.Count == 0)
+                return "Sem EPG para este canal. Configure um endereço XMLTV na fonte.";
+            DateTime now = DateTime.UtcNow;
+            EpgProgram current = programs.FirstOrDefault(program => program.StartUtc <= now && program.StopUtc > now);
+            EpgProgram next = programs.Where(program => program.StartUtc > now).OrderBy(program => program.StartUtc).FirstOrDefault();
+            if (current != null)
+            {
+                string summary = "AGORA: " + current.Title + " · até " + current.StopUtc.ToLocalTime().ToString("HH:mm");
+                if (next != null) summary += "  |  A SEGUIR: " + next.Title + " · " + next.StartUtc.ToLocalTime().ToString("HH:mm");
+                return summary;
+            }
+            if (next != null)
+                return "A SEGUIR: " + next.Title + " · " + next.StartUtc.ToLocalTime().ToString("HH:mm");
+            return "Sem programação XMLTV para as próximas horas.";
+        }
+
+        private void LoadEpgForSources()
+        {
+            if (IsDisposed || _closing || _state == null) return;
+            CancellationTokenSource previous = _epgLoadCancellation;
+            if (previous != null) previous.Cancel();
+            List<Source> sources = (_state.Sources ?? new List<Source>())
+                .Where(source => source != null && !String.IsNullOrWhiteSpace(source.EpgAddress))
+                .Select(source => new Source { Id = source.Id, Name = source.Name, EpgAddress = source.EpgAddress })
+                .ToList();
+            if (sources.Count == 0)
+            {
+                _epgLoadCancellation = null;
+                _epgByChannel = new Dictionary<string, List<EpgProgram>>(StringComparer.OrdinalIgnoreCase);
+                _epgLoading = false;
+                if (_section == "Live") UpdateGuidePreview();
+                return;
+            }
+
+            CancellationTokenSource current = new CancellationTokenSource();
+            _epgLoadCancellation = current;
+            CancellationToken token = current.Token;
+            _epgLoading = true;
+            if (_section == "Live") UpdateGuidePreview();
+
+            Task.Run(() => EpgCatalog.Load(sources, token), token).ContinueWith(task =>
+            {
+                if (Object.ReferenceEquals(_epgLoadCancellation, current)) _epgLoadCancellation = null;
+                current.Dispose();
+                if (IsDisposed || _closing) return;
+                if (task.IsCanceled) return;
+                if (task.IsFaulted)
+                {
+                    AppDiagnostics.Write("epg-index", task.Exception == null ? null : task.Exception.GetBaseException());
+                    _epgByChannel = new Dictionary<string, List<EpgProgram>>(StringComparer.OrdinalIgnoreCase);
+                }
+                else _epgByChannel = task.Result;
+                _epgLoading = false;
+                if (_section == "Live") UpdateGuidePreview();
+            }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
         private void PersistGuideState()
@@ -3658,6 +3729,7 @@ namespace XenaTV.Windows
                 _state = loaded ?? new AppState();
                 _state.Normalize();
                 _stateLoading = false;
+                LoadEpgForSources();
                 ApplySectionLayout();
                 SetImportControls(true);
                 _status.Text = _state.Items.Count == 0
@@ -3894,6 +3966,7 @@ namespace XenaTV.Windows
                 importToken.ThrowIfCancellationRequested();
                 await Task.Run(() => AppStore.Save(candidate));
                 _state = candidate;
+                LoadEpgForSources();
                 RefreshCatalogAsync(true);
                 _status.Text = "Importação concluída: " + imported.Count.ToString("N0") + " itens. Catálogo salvo de forma protegida.";
             }
