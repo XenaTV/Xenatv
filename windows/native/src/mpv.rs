@@ -32,6 +32,18 @@ fn configuracao_modo_video(modo: &str) -> (f64, &'static str) {
     }
 }
 
+fn montar_pasta_watch_later(base: &std::path::Path) -> PathBuf {
+    base.join("XenaTV").join("WindowsNative").join("WatchLater")
+}
+
+fn pasta_watch_later() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    montar_pasta_watch_later(&base)
+}
+
 impl MpvPlayer {
     pub fn caminho_executavel_detectado(&self) -> Option<PathBuf> {
         self.executavel_manual.clone().or_else(Self::localizar_executavel)
@@ -87,6 +99,9 @@ impl MpvPlayer {
         })?;
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
         let pipe = format!(r"\\.\pipe\xenatv-mpv-{}-{nonce}", std::process::id());
+        let watch_later = pasta_watch_later();
+        std::fs::create_dir_all(&watch_later)
+            .map_err(|erro| format!("Não foi possível preparar a pasta de retomada: {erro}"))?;
 
         let child = Command::new(executavel)
             .arg("--no-terminal")
@@ -98,6 +113,9 @@ impl MpvPlayer {
             .arg("--osc=no")
             .arg("--osd-level=0")
             .arg("--keep-open=yes")
+            .arg("--save-position-on-quit=yes")
+            .arg("--resume-playback=yes")
+            .arg(format!("--watch-later-dir={}", watch_later.display()))
             .arg("--hwdec=auto-safe")
             .arg("--video-sync=display-resample")
             .arg(format!("--input-ipc-server={pipe}"))
@@ -201,6 +219,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn watch_later_usa_pasta_propria_do_xenatv() {
+        let base = PathBuf::from(r"C:\Users\Teste\AppData\Local");
+        assert_eq!(
+            montar_pasta_watch_later(&base),
+            base.join("XenaTV").join("WindowsNative").join("WatchLater")
+        );
+    }
+
+    #[test]
     fn mapeia_modos_de_enquadramento_sem_distorcer_proporcao() {
         assert_eq!(configuracao_modo_video("Ajustar"), (0.0, "no"));
         assert_eq!(configuracao_modo_video("Preencher"), (1.0, "no"));
@@ -230,8 +257,27 @@ mod tests {
 
 impl Drop for MpvPlayer {
     fn drop(&mut self) {
+        // Solicita encerramento normal para que o mpv salve a posição atual
+        // antes de fechar. Só força o término se o processo não responder.
+        if let Some(fila) = self.comandos.as_ref() {
+            let _ = fila.send(serde_json::json!({"command": ["quit"]}));
+        }
+
         if let Some(child) = self.child.as_mut() {
-            let _ = child.kill();
+            let mut encerrou = false;
+            for _ in 0..60 {
+                match child.try_wait() {
+                    Ok(Some(_)) => {
+                        encerrou = true;
+                        break;
+                    }
+                    Ok(None) => thread::sleep(std::time::Duration::from_millis(50)),
+                    Err(_) => break,
+                }
+            }
+            if !encerrou {
+                let _ = child.kill();
+            }
             let _ = child.wait();
         }
     }
