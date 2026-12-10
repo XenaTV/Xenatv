@@ -4,11 +4,12 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     io::Read,
     sync::mpsc::{self, Receiver, Sender, TryRecvError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const MAX_BYTES: u64 = 3 * 1024 * 1024;
-const MAX_TEXTURA: usize = 384;
+const MAX_TEXTURA: usize = 256;
+const MAX_PEDENTES: usize = 96;
 
 type Resultado = (String, Result<ColorImage, ()>);
 
@@ -18,7 +19,7 @@ pub struct LogoCache {
     pedidos: Sender<String>,
     resultados: Receiver<Resultado>,
     pendentes: HashSet<String>,
-    falhas: HashSet<String>,
+    falhas: HashMap<String, Instant>,
     texturas: HashMap<String, TextureHandle>,
     ordem: VecDeque<String>,
 }
@@ -30,7 +31,8 @@ impl Default for LogoCache {
 
         let cliente = Client::builder()
             .connect_timeout(Duration::from_secs(4))
-            .timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(6))
+            .user_agent("XenaTV-Windows/0.1")
             .redirect(reqwest::redirect::Policy::limited(2))
             .build()
             .ok();
@@ -60,7 +62,7 @@ impl Default for LogoCache {
             pedidos: tx_pedidos,
             resultados: rx_resultados,
             pendentes: HashSet::new(),
-            falhas: HashSet::new(),
+            falhas: HashMap::new(),
             texturas: HashMap::new(),
             ordem: VecDeque::new(),
         }
@@ -74,10 +76,17 @@ impl LogoCache {
             || !(endereco.starts_with("https://") || endereco.starts_with("http://"))
             || self.texturas.contains_key(endereco)
             || self.pendentes.contains(endereco)
-            || self.falhas.contains(endereco)
+            || self.pendentes.len() >= MAX_PEDENTES
         {
             return;
         }
+
+        if let Some(falha) = self.falhas.get(endereco) {
+            if falha.elapsed() < Duration::from_secs(60) {
+                return;
+            }
+        }
+        self.falhas.remove(endereco);
 
         if self.pedidos.send(endereco.to_string()).is_ok() {
             self.pendentes.insert(endereco.to_string());
@@ -117,7 +126,7 @@ impl LogoCache {
                 }
                 Ok((endereco, Err(()))) => {
                     self.pendentes.remove(&endereco);
-                    self.falhas.insert(endereco);
+                    self.falhas.insert(endereco, Instant::now());
                 }
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
@@ -150,8 +159,8 @@ fn baixar_logo(cliente: &Client, endereco: &str) -> Result<ColorImage, ()> {
         .into_dimensions()
         .map_err(|_| ())?;
     if dimensoes.0 == 0 || dimensoes.1 == 0
-        || dimensoes.0 > 4096 || dimensoes.1 > 4096
-        || (dimensoes.0 as u64 * dimensoes.1 as u64) > 16_000_000
+        || dimensoes.0 > 2048 || dimensoes.1 > 2048
+        || (dimensoes.0 as u64 * dimensoes.1 as u64) > 4_194_304
     {
         return Err(());
     }
