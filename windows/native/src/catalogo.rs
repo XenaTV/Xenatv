@@ -162,6 +162,10 @@ impl Catalogo {
                     categorias.insert("Filmes e Séries");
                 }
                 TipoConteudo::MidiaNaoClassificada => {
+                    // VOD sem metadado suficiente continua visível nas duas
+                    // coleções individuais e também na coleção combinada.
+                    categorias.insert("Filmes");
+                    categorias.insert("Séries");
                     categorias.insert("Filmes e Séries");
                 }
                 TipoConteudo::Canal => {
@@ -212,11 +216,12 @@ impl Catalogo {
             let categoria = categoria_padrao(grupo);
             let pertence_a_filmes = c.tipo == TipoConteudo::Filme;
             let pertence_a_series = c.tipo == TipoConteudo::Episodio;
+            let midia_sem_classificacao = c.tipo == TipoConteudo::MidiaNaoClassificada;
             let e_midia = c.tipo.e_midia();
             let pasta_ok = match pasta {
                 "Todos os canais" => c.tipo == TipoConteudo::Canal,
-                "Filmes" => pertence_a_filmes,
-                "Séries" => pertence_a_series,
+                "Filmes" => pertence_a_filmes || midia_sem_classificacao,
+                "Séries" => pertence_a_series || midia_sem_classificacao,
                 "Filmes e Séries" => e_midia,
                 _ => grupo == pasta || (
                     c.tipo == TipoConteudo::Canal
@@ -653,6 +658,8 @@ https://a.invalid/mixed\n";
         assert_eq!(pastas.iter().find(|(nome, _)| nome == "Filmes").unwrap().1, 1);
         assert_eq!(pastas.iter().find(|(nome, _)| nome == "Séries").unwrap().1, 1);
         assert_eq!(pastas.iter().find(|(nome, _)| nome == "Filmes e Séries").unwrap().1, 1);
+        assert_eq!(catalogo.pastas_de_midia("Filmes").iter().map(|(_, n)| n).sum::<usize>(), 1);
+        assert_eq!(catalogo.pastas_de_midia("Séries").iter().map(|(_, n)| n).sum::<usize>(), 1);
     }
     #[test]
     fn disponibiliza_pastas_originais_dentro_de_filmes_e_series() {
