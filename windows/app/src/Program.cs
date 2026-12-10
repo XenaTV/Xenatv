@@ -1479,6 +1479,10 @@ namespace XenaTV.Windows
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern void libvlc_media_player_set_time(IntPtr player, long time, int fast);
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int libvlc_audio_get_volume(IntPtr player);
+        [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int libvlc_audio_set_volume(IntPtr player, int volume);
+        [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr libvlc_errmsg();
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr libvlc_media_new_location(IntPtr instance, IntPtr mrl);
@@ -1619,6 +1623,17 @@ namespace XenaTV.Windows
         public static void SetTimeMs(long positionMs)
         {
             if (_player != IntPtr.Zero && positionMs >= 0) libvlc_media_player_set_time(_player, positionMs, 0);
+        }
+
+        public static int Volume()
+        {
+            return _player == IntPtr.Zero ? -1 : libvlc_audio_get_volume(_player);
+        }
+
+        public static void SetVolume(int volume)
+        {
+            if (_player != IntPtr.Zero)
+                libvlc_audio_set_volume(_player, Math.Max(0, Math.Min(100, volume)));
         }
 
         public static string LastError()
@@ -2271,6 +2286,7 @@ namespace XenaTV.Windows
         private readonly TrackBar _seekBar = new TrackBar();
         private readonly Label _elapsedTime = new Label();
         private readonly Label _durationTime = new Label();
+        private readonly TrackBar _volumeBar = new TrackBar();
         private bool _seekDragging;
         private Form _fullScreenForm;
         private Panel _fullScreenVideo;
@@ -2483,7 +2499,19 @@ namespace XenaTV.Windows
             controls.SizeChanged += delegate { _playerStatus.Width = Math.Max(120, controls.ClientSize.Width - 380); };
             _fullScreenButton = StyledButton("TELA CHEIA", false); _fullScreenButton.Width = 112;
             _fullScreenButton.Click += delegate { ToggleFullScreen(); };
-            controls.Controls.Add(_playPauseButton); controls.Controls.Add(stop); controls.Controls.Add(_fullScreenButton); controls.Controls.Add(_playerStatus);
+            Label volumeLabel = new Label {
+                Text = "VOL", Width = 34, Height = 30, TextAlign = ContentAlignment.MiddleCenter,
+                ForeColor = Color.FromArgb(184, 174, 201), Font = new Font("Segoe UI", 7.5F, FontStyle.Bold),
+                Margin = new Padding(3, 5, 0, 0)
+            };
+            _volumeBar.Minimum = 0; _volumeBar.Maximum = 100; _volumeBar.Value = 80;
+            _volumeBar.SmallChange = 1; _volumeBar.LargeChange = 5; _volumeBar.TickStyle = TickStyle.None;
+            _volumeBar.Width = 96; _volumeBar.Height = 30; _volumeBar.AutoSize = false;
+            _volumeBar.BackColor = Color.FromArgb(18, 16, 25); _volumeBar.Margin = new Padding(0, 2, 4, 0);
+            _volumeBar.Scroll += delegate { LibVlcPlayer.SetVolume(_volumeBar.Value); };
+            controls.SizeChanged += delegate { _playerStatus.Width = Math.Max(100, controls.ClientSize.Width - 525); };
+            controls.Controls.Add(_playPauseButton); controls.Controls.Add(stop); controls.Controls.Add(_fullScreenButton);
+            controls.Controls.Add(volumeLabel); controls.Controls.Add(_volumeBar); controls.Controls.Add(_playerStatus);
             player.Controls.Add(controls, 0, 2);
             _status.Dock = DockStyle.Fill; _status.ForeColor = Color.FromArgb(151, 143, 167);
             player.Controls.Add(_status, 0, 3);
@@ -2498,7 +2526,12 @@ namespace XenaTV.Windows
             content.SetRowSpan(_homeHost, 3);
             _homeHost.Visible = false;
             Load += delegate {
-                try { LibVlcPlayer.Initialize(_video.Handle); _playerStatus.Text = "LibVLC nativo disponível"; }
+                try {
+                    LibVlcPlayer.Initialize(_video.Handle);
+                    int currentVolume = LibVlcPlayer.Volume();
+                    if (currentVolume >= 0) _volumeBar.Value = Math.Max(_volumeBar.Minimum, Math.Min(_volumeBar.Maximum, currentVolume));
+                    _playerStatus.Text = "LibVLC nativo disponível";
+                }
                 catch (Exception ex)
                 {
                     AppDiagnostics.Write("player-initialize", ex);
@@ -3918,6 +3951,9 @@ namespace XenaTV.Windows
             if (!LibVlcPlayer.Available) return;
             UpdatePlaybackProgress();
             RefreshSeekBar();
+            int volume = LibVlcPlayer.Volume();
+            if (!_volumeBar.Focused && volume >= _volumeBar.Minimum && volume <= _volumeBar.Maximum && _volumeBar.Value != volume)
+                _volumeBar.Value = volume;
             int state = LibVlcPlayer.State();
             if (state == 1 || state == 2)
             {
@@ -3997,7 +4033,7 @@ namespace XenaTV.Windows
                 return;
             }
             if ((e.KeyCode == Keys.Left || e.KeyCode == Keys.Right) && _playingItem != null &&
-                !(_search.Focused || _category.Focused || _grid.ContainsFocus || ActiveControl is TextBoxBase))
+                !(_search.Focused || _category.Focused || _grid.ContainsFocus || _volumeBar.Focused || _seekBar.Focused || ActiveControl is TextBoxBase))
             {
                 SeekBySeconds(e.KeyCode == Keys.Left ? -10 : 10);
                 e.Handled = true;
