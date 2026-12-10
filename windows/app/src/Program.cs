@@ -4433,7 +4433,10 @@ namespace XenaTV.Windows
                         Sources = _state.Sources.ToList(), Items = _state.Items.ToList(),
                         FavoriteItemKeys = _state.FavoriteItemKeys.ToList(), RecentItemKeys = _state.RecentItemKeys.ToList()
                     };
-                    Task.Run(() => AppStore.Save(recentSnapshot));
+                    Task.Run(() => {
+                        try { AppStore.Save(recentSnapshot); }
+                        catch (Exception saveError) { AppDiagnostics.Write("recent-state-save", saveError); }
+                    });
                 }
                 RefreshHomeDashboard();
                 _playerErrorReported = false;
