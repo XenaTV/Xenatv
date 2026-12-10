@@ -138,6 +138,23 @@ impl Catalogo {
         resultado
     }
 
+    /// Retorna os grupos originais do provedor que pertencem à coleção de mídia selecionada.
+    /// Os nomes padrão não são repetidos como subpastas; a origem permanece no catálogo.
+    pub fn pastas_de_midia(&self, categoria: &str) -> Vec<(String, usize)> {
+        let mut contagens = std::collections::HashMap::<String, usize>::new();
+        for indice in self.filtrar(categoria, "") {
+            if let Some(canal) = self.canais.get(indice) {
+                let grupo = if canal.grupo.trim().is_empty() { "Outros" } else { canal.grupo.as_str() };
+                if !PASTAS_PADRAO.contains(&grupo) {
+                    *contagens.entry(grupo.to_string()).or_default() += 1;
+                }
+            }
+        }
+        let mut pastas: Vec<_> = contagens.into_iter().collect();
+        pastas.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        pastas
+    }
+
     pub fn filtrar(&self, pasta: &str, busca: &str) -> Vec<usize> {
         let termo = busca.trim().to_lowercase();
         self.canais.iter().enumerate().filter_map(|(i, c)| {
@@ -414,6 +431,26 @@ https://a.invalid/mixed\n";
         assert_eq!(pastas.iter().find(|(nome, _)| nome == "Séries").unwrap().1, 1);
         assert_eq!(pastas.iter().find(|(nome, _)| nome == "Filmes e Séries").unwrap().1, 1);
     }
+    #[test]
+    fn disponibiliza_pastas_originais_dentro_de_filmes_e_series() {
+        let m3u = "#EXTM3U\n\\
+#EXTINF:-1 group-title=\"Filmes | Ação\",Filme A\n\\
+https://a.invalid/filme\n\\
+#EXTINF:-1 group-title=\"Séries | Drama\",Série B\n\\
+https://a.invalid/serie\n\\
+#EXTINF:-1 group-title=\"Filmes e Séries | Coleção\",Misto\n\\
+https://a.invalid/misto\n";
+        let catalogo = Catalogo::from_m3u(m3u);
+        let filmes = catalogo.pastas_de_midia("Filmes");
+        let series = catalogo.pastas_de_midia("Séries");
+        let combinado = catalogo.pastas_de_midia("Filmes e Séries");
+        assert_eq!(filmes.iter().map(|(_, n)| n).sum::<usize>(), 2);
+        assert_eq!(series.iter().map(|(_, n)| n).sum::<usize>(), 2);
+        assert_eq!(combinado.iter().map(|(_, n)| n).sum::<usize>(), 3);
+        assert!(filmes.iter().any(|(nome, _)| nome == "Filmes | Ação"));
+        assert!(series.iter().any(|(nome, _)| nome == "Séries | Drama"));
+    }
+
     #[test]
     fn combina_catalogos_sem_alterar_origem_ou_descartar_duplicados() {
         let origem = Catalogo::from_m3u(
