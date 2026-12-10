@@ -105,6 +105,7 @@ impl MpvPlayer {
         if encerrado {
             self.child = None;
             self.pipe = None;
+            self.comandos = None;
         }
         self.child.is_some()
     }
