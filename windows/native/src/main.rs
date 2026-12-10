@@ -1987,14 +1987,21 @@ impl eframe::App for XenaTv {
                         |ui| self.painel_canais(ui),
                     );
                 } else if self.aba == "Início" {
+                    let largura_home = (area.width() - 56.0).min(1180.0).max(320.0);
+                    let altura_home = (area.height() - 102.0).max(300.0);
+                    let deslocamento_x = ((area.width() - largura_home) * 0.5).max(0.0);
                     let painel_rect = egui::Rect::from_min_size(
-                        area.min + Vec2::new(28.0, 100.0),
-                        Vec2::new((area.width() - 56.0).min(820.0), 500.0),
+                        area.min + Vec2::new(deslocamento_x, 82.0),
+                        Vec2::new(largura_home, altura_home),
                     );
                     ui.scope_builder(
                         egui::UiBuilder::new().id_salt("xenatv_home_panel").max_rect(painel_rect)
                             .layout(Layout::top_down(Align::Min)),
-                        |ui| self.tela_inicio(ui),
+                        |ui| {
+                            egui::ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| self.tela_inicio(ui));
+                        },
                     );
                 } else if !["Ao Vivo", "Buscar", "Favoritos", "Recentes", "Filmes e Séries"].contains(&self.aba.as_str()) {
                     let painel_rect = egui::Rect::from_min_size(
