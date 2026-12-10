@@ -3500,53 +3500,133 @@ namespace XenaTV.Windows
             if (_homeHeroPanel != null) _homeHeroPanel.Invalidate();
         }
 
-        private TableLayoutPanel BuildSmartGuide()
+        private Panel BuildSmartGuide()
         {
-            TableLayoutPanel guide = new TableLayoutPanel {
-                Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
-                BackColor = Color.FromArgb(11, 9, 17), Margin = new Padding(0, 5, 0, 0),
-                Padding = new Padding(0)
+            Panel guide = new Panel {
+                Dock = DockStyle.Fill, BackColor = Color.Black,
+                Margin = Padding.Empty, Padding = Padding.Empty
             };
-            guide.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 23F));
-            guide.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 39F));
-            guide.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38F));
 
-            Panel categories = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(17, 14, 24), Padding = new Padding(10) };
-            TableLayoutPanel categoryLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-            categoryLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            // The existing LibVLC surface becomes the full-screen background.
+            // The channel browser is a floating glass panel on top of the video.
+            _playerLayout.Dock = DockStyle.Fill;
+            _playerLayout.Margin = Padding.Empty;
+            guide.Controls.Add(_playerLayout);
+
+            Panel glass = new Panel {
+                Location = new Point(22, 24),
+                Size = new Size(490, 620),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left,
+                Padding = new Padding(10),
+                BackColor = Color.FromArgb(210, 12, 10, 21)
+            };
+            _guideOverlayPanel = glass;
+            glass.Paint += delegate(object sender, PaintEventArgs e) {
+                Rectangle bounds = glass.ClientRectangle;
+                if (bounds.Width < 2 || bounds.Height < 2) return;
+                using (LinearGradientBrush fill = new LinearGradientBrush(
+                    bounds, Color.FromArgb(222, 10, 8, 19), Color.FromArgb(190, 28, 21, 41), 0F))
+                    e.Graphics.FillRectangle(fill, bounds);
+                using (Pen border = new Pen(Color.FromArgb(115, 168, 117, 220), 1F))
+                    e.Graphics.DrawRectangle(border, 0, 0, bounds.Width - 1, bounds.Height - 1);
+            };
+
+            TableLayoutPanel glassLayout = new TableLayoutPanel {
+                Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 4,
+                BackColor = Color.Transparent, Padding = Padding.Empty, Margin = Padding.Empty
+            };
+            glassLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
+            glassLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            glassLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+            glassLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            glassLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            glassLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+
+            TableLayoutPanel heading = new TableLayoutPanel {
+                Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
+                BackColor = Color.Transparent, Margin = new Padding(0, 0, 0, 4)
+            };
+            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 108));
+            _guidePreviewTitle = new Label {
+                Text = "TV AO VIVO", Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Color.FromArgb(240, 233, 250),
+                Font = new Font("Segoe UI Semibold", 10F, FontStyle.Bold),
+                AutoEllipsis = true
+            };
+            _guideExitButton = StyledButton("← VOLTAR", false);
+            _guideExitButton.Width = 102;
+            _guideExitButton.Height = 34;
+            _guideExitButton.Margin = new Padding(2, 4, 2, 4);
+            _guideExitButton.Click += delegate { ExitLiveGuideToHome(); };
+            heading.Controls.Add(_guidePreviewTitle, 0, 0);
+            heading.Controls.Add(_guideExitButton, 1, 0);
+            glassLayout.Controls.Add(heading, 0, 0);
+            glassLayout.SetColumnSpan(heading, 2);
+
+            Panel categories = new Panel {
+                Dock = DockStyle.Fill, BackColor = Color.FromArgb(95, 17, 14, 27),
+                Padding = new Padding(3, 4, 3, 4), Margin = new Padding(0, 0, 4, 0)
+            };
+            TableLayoutPanel categoryLayout = new TableLayoutPanel {
+                Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
+                BackColor = Color.Transparent
+            };
+            categoryLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
             categoryLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Label categoryTitle = new Label {
-                Text = "GUIA INTELIGENTE", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
-                ForeColor = Color.FromArgb(142, 211, 182), Font = new Font("Segoe UI Semibold", 9F, FontStyle.Bold)
+                Text = "GRUPOS", Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Color.FromArgb(142, 211, 182),
+                Font = new Font("Segoe UI Semibold", 8F, FontStyle.Bold)
             };
             _guideCategoryList = new FlowLayoutPanel {
-                Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown,
-                WrapContents = false, BackColor = Color.Transparent, Padding = new Padding(0, 5, 4, 5)
+                Dock = DockStyle.Fill, AutoScroll = true,
+                FlowDirection = FlowDirection.TopDown, WrapContents = false,
+                BackColor = Color.Transparent, Padding = new Padding(0, 3, 0, 3)
             };
             categoryLayout.Controls.Add(categoryTitle, 0, 0);
             categoryLayout.Controls.Add(_guideCategoryList, 0, 1);
             categories.Controls.Add(categoryLayout);
-            guide.Controls.Add(categories, 0, 0);
+            glassLayout.Controls.Add(categories, 0, 1);
 
-            Panel channels = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(12, 10, 18), Padding = new Padding(10, 7, 10, 7) };
-            TableLayoutPanel channelLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
-            channelLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            Panel channels = new Panel {
+                Dock = DockStyle.Fill, BackColor = Color.FromArgb(82, 12, 10, 21),
+                Padding = new Padding(5, 4, 4, 4), Margin = Padding.Empty
+            };
+            TableLayoutPanel channelLayout = new TableLayoutPanel {
+                Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3,
+                BackColor = Color.Transparent
+            };
+            channelLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
             channelLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            channelLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            channelLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             Label channelTitle = new Label {
-                Text = "CANAIS", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
-                ForeColor = Color.FromArgb(239, 233, 247), Font = new Font("Segoe UI Semibold", 10F, FontStyle.Bold)
+                Text = "CANAIS", Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Color.FromArgb(239, 233, 247),
+                Font = new Font("Segoe UI Semibold", 9F, FontStyle.Bold)
             };
             _guideImages = new ImageList { ImageSize = new Size(40, 40), ColorDepth = ColorDepth.Depth32Bit };
             _guideChannels = new ListView {
                 Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true,
-                MultiSelect = false, HideSelection = false, HeaderStyle = ColumnHeaderStyle.Nonclickable,
-                BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(16, 13, 23),
-                ForeColor = Color.FromArgb(240, 235, 248), Font = new Font("Segoe UI", 9.5F),
+                MultiSelect = false, HideSelection = false,
+                HeaderStyle = ColumnHeaderStyle.Nonclickable,
+                BorderStyle = BorderStyle.None,
+                BackColor = Color.FromArgb(37, 31, 48),
+                ForeColor = Color.FromArgb(244, 239, 250),
+                Font = new Font("Segoe UI", 9F),
                 SmallImageList = _guideImages, ShowItemToolTips = true
             };
-            _guideChannels.Columns.Add("CANAL", 270);
-            _guideChannels.Columns.Add("GRUPO", 135);
+            _guideChannels.Columns.Add("CANAL", 190);
+            _guideChannels.Columns.Add("GRUPO", 90);
+            _guideChannels.SizeChanged += delegate {
+                if (_guideChannels.Columns.Count < 2) return;
+                int available = Math.Max(150, _guideChannels.ClientSize.Width - 8);
+                _guideChannels.Columns[0].Width = (int)(available * 0.66F);
+                _guideChannels.Columns[1].Width = available - _guideChannels.Columns[0].Width;
+            };
             _guideChannels.SelectedIndexChanged += async delegate {
                 if (_guideUpdatingList || _guideChannels.SelectedItems.Count == 0) return;
                 CatalogItem item = _guideChannels.SelectedItems[0].Tag as CatalogItem;
@@ -3559,36 +3639,23 @@ namespace XenaTV.Windows
                 await PlayOrOpenSeriesAsync(item);
             };
             _guideChannels.DoubleClick += delegate {
-                if (_guideChannels.SelectedItems.Count > 0 && _guideChannels.SelectedItems[0].Tag is CatalogItem)
-                    ToggleFullScreen();
+                if (_liveImmersiveMode) ToggleGuideOverlay();
+                else ToggleFullScreen();
             };
-            _guideLoadMoreButton = StyledButton("CARREGAR MAIS CANAIS", false);
+            _guideLoadMoreButton = StyledButton("MAIS CANAIS", false);
             _guideLoadMoreButton.Dock = DockStyle.Fill;
-            _guideLoadMoreButton.Margin = new Padding(2, 4, 2, 2);
+            _guideLoadMoreButton.Height = 34;
+            _guideLoadMoreButton.Margin = new Padding(1, 3, 1, 1);
             _guideLoadMoreButton.Click += delegate { _guideShown += 120; RefreshSmartGuide(); };
             channelLayout.Controls.Add(channelTitle, 0, 0);
             channelLayout.Controls.Add(_guideChannels, 0, 1);
             channelLayout.Controls.Add(_guideLoadMoreButton, 0, 2);
             channels.Controls.Add(channelLayout);
-            guide.Controls.Add(channels, 1, 0);
+            glassLayout.Controls.Add(channels, 1, 1);
 
-            Panel preview = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(8, 7, 12), Padding = new Padding(9) };
-            TableLayoutPanel previewLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
-            _guidePreviewLayout = previewLayout;
-            previewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-            previewLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            previewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
-            previewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-            _guidePreviewTitle = new Label {
-                Text = "PRÉVIA DO CANAL", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
-                ForeColor = Color.FromArgb(239, 233, 247), Font = new Font("Segoe UI Semibold", 10.5F, FontStyle.Bold)
-            };
-            // Move the same LibVLC player surface here; its HWND remains stable while
-            // switching between the smart guide, normal catalog layout and fullscreen.
-            previewLayout.Controls.Add(_guidePreviewTitle, 0, 0);
-            previewLayout.Controls.Add(_playerLayout, 0, 1);
-            _guideFavoriteButton = StyledButton("☆ FAVORITAR", false);
+            _guideFavoriteButton = StyledButton("☆ FAVORITAR CANAL", false);
             _guideFavoriteButton.Dock = DockStyle.Fill;
+            _guideFavoriteButton.Margin = new Padding(0, 4, 0, 4);
             _guideFavoriteButton.Click += delegate {
                 if (_guideSelectedItem == null) return;
                 ChannelGuideRules.ToggleFavorite(_state, _guideSelectedItem);
@@ -3596,52 +3663,94 @@ namespace XenaTV.Windows
                 UpdateGuidePreview();
                 RefreshSmartGuide();
             };
-            previewLayout.Controls.Add(_guideFavoriteButton, 0, 2);
-            _guideEpgStatus = new Label {
-                Text = "Programação: indisponível sem dados EPG da fonte.",
-                Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
-                ForeColor = Color.FromArgb(153, 144, 169), Font = new Font("Segoe UI", 8.5F)
-            };
-            previewLayout.Controls.Add(_guideEpgStatus, 0, 3);
-            preview.Controls.Add(previewLayout);
-            guide.Controls.Add(preview, 2, 0);
+            glassLayout.Controls.Add(_guideFavoriteButton, 0, 2);
+            glassLayout.SetColumnSpan(_guideFavoriteButton, 2);
 
+            _guideEpgStatus = new Label {
+                Text = "A programação depende do XMLTV configurado na fonte.",
+                Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Color.FromArgb(190, 179, 207),
+                Font = new Font("Segoe UI", 8F),
+                AutoEllipsis = true
+            };
+            glassLayout.Controls.Add(_guideEpgStatus, 0, 3);
+            glassLayout.SetColumnSpan(_guideEpgStatus, 2);
+
+            glass.Controls.Add(glassLayout);
+            guide.Controls.Add(glass);
+            glass.BringToFront();
+            guide.Resize += delegate {
+                if (glass.IsDisposed) return;
+                int width = Math.Max(420, Math.Min(540, (int)(guide.ClientSize.Width * 0.38F)));
+                int height = Math.Max(360, guide.ClientSize.Height - 150);
+                glass.Location = new Point(22, 24);
+                glass.Size = new Size(Math.Min(width, Math.Max(320, guide.ClientSize.Width - 44)), height);
+            };
             return guide;
         }
 
-        private void ApplySectionLayout()
+        private void ToggleGuideOverlay()
         {
-            bool liveGuide = String.Equals(_section, "Live", StringComparison.Ordinal);
-            bool home = String.Equals(_section, "Home", StringComparison.Ordinal);
-            bool catalog = !liveGuide && !home;
+            if (_guideOverlayPanel == null || _guideOverlayPanel.IsDisposed) return;
+            _guideOverlayPanel.Visible = !_guideOverlayPanel.Visible;
+            if (_fullScreenButton != null && !_fullScreenButton.IsDisposed)
+                _fullScreenButton.Text = _guideOverlayPanel.Visible ? "OCULTAR LISTA" : "MOSTRAR LISTA";
+        }
 
-            if (_heroPanel != null) _heroPanel.Visible = catalog;
-            if (_contentLayout != null && _contentLayout.RowStyles.Count > 1)
-                _contentLayout.RowStyles[1].Height = (liveGuide || home) ? 0F : 140F;
+        private void ExitLiveGuideToHome()
+        {
+            if (!_liveImmersiveMode) return;
+            _section = "Home";
+            _sectionTitle.Text = "INÍCIO";
+            _focusedSeriesSourceId = null;
+            _focusedSeriesId = null;
+            UpdateNavigationSelection();
+            ApplySectionLayout();
+            RefreshCatalogAsync(true);
+        }
 
-            if (_guideHost != null) _guideHost.Visible = liveGuide;
-            if (_homeHost != null) _homeHost.Visible = home;
-            if (_grid != null) _grid.Visible = catalog;
-            if (_category != null) _category.Visible = catalog;
-
-            if (liveGuide && _guidePreviewLayout != null && _playerLayout != null)
+        private void SetLiveImmersiveMode(bool enabled)
+        {
+            if (enabled == _liveImmersiveMode || _guideHost == null) return;
+            if (enabled)
             {
-                if (!Object.ReferenceEquals(_playerLayout.Parent, _guidePreviewLayout))
-                    _guidePreviewLayout.Controls.Add(_playerLayout, 0, 1);
-                _guidePreviewLayout.SetRowSpan(_playerLayout, 1);
-                _playerLayout.Visible = true;
+                _savedFormBorderStyle = FormBorderStyle;
+                _savedWindowState = WindowState;
+                _savedWindowBounds = Bounds;
+                _liveImmersiveMode = true;
+                if (_guideHost.Parent != null) _guideHost.Parent.Controls.Remove(_guideHost);
+                Controls.Add(_guideHost);
+                _guideHost.Dock = DockStyle.Fill;
+                _guideHost.Visible = true;
+                _rootLayout.Visible = false;
+                FormBorderStyle = FormBorderStyle.None;
+                WindowState = FormWindowState.Normal;
+                Bounds = Screen.FromControl(this).Bounds;
+                _guideHost.BringToFront();
+                if (_fullScreenButton != null && !_fullScreenButton.IsDisposed)
+                    _fullScreenButton.Text = "OCULTAR LISTA";
             }
-            else if (_contentLayout != null && _playerLayout != null)
+            else
             {
-                if (!Object.ReferenceEquals(_playerLayout.Parent, _contentLayout))
-                    _contentLayout.Controls.Add(_playerLayout, 0, 3);
-                _contentLayout.SetRowSpan(_playerLayout, 1);
-                _playerLayout.Visible = !home;
+                _liveImmersiveMode = false;
+                Controls.Remove(_guideHost);
+                _contentLayout.Controls.Add(_guideHost, 0, 2);
+                _contentLayout.SetRowSpan(_guideHost, 2);
+                _guideHost.Visible = false;
+                _rootLayout.Visible = true;
+                FormBorderStyle = _savedFormBorderStyle;
+                if (_savedWindowState == FormWindowState.Maximized)
+                    WindowState = FormWindowState.Maximized;
+                else
+                {
+                    WindowState = FormWindowState.Normal;
+                    Bounds = _savedWindowBounds;
+                    if (_savedWindowState == FormWindowState.Minimized)
+                        WindowState = FormWindowState.Minimized;
+                }
+                if (_fullScreenButton != null && !_fullScreenButton.IsDisposed)
+                    _fullScreenButton.Text = "TELA CHEIA";
             }
-
-            if (liveGuide && _guideHost != null) _guideHost.BringToFront();
-            else if (home && _homeHost != null) _homeHost.BringToFront();
-            else if (catalog && _grid != null) _grid.BringToFront();
         }
 
         private void RefreshSmartGuide()
