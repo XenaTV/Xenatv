@@ -826,7 +826,14 @@ mod dpapi_tests {
         assert!(!erro);
         assert_eq!(restaurado.as_deref(), Some(conteudo));
 
+        let backup = caminho.with_extension("bak");
+        std::fs::rename(&caminho, &backup).expect("backup recuperável deve ser criado");
+        let (recuperado, erro_backup) = ler_estado_protegido(&caminho);
+        assert!(!erro_backup);
+        assert_eq!(recuperado.as_deref(), Some(conteudo));
+
         let _ = std::fs::remove_file(caminho);
+        let _ = std::fs::remove_file(backup);
     }
 }
 
