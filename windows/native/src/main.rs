@@ -230,8 +230,7 @@ impl XenaTv {
             let texto = conteudos.join("\n");
             let nova = catalogo::Catalogo::from_m3u(&texto);
             let quantidade_nova = nova.canais.len();
-            let mut combinado = catalogo_base;
-            combinado.canais.extend(nova.canais);
+            let combinado = catalogo_base.combinado_com(&nova);
             let pastas = combinado.pastas();
             Ok((combinado, pastas, quantidade_nova, format!("{quantidade} lista(s) local(is)")))
         });
@@ -249,8 +248,7 @@ impl XenaTv {
             let texto = fontes::baixar_lista_m3u(&endereco)?;
             let nova = catalogo::Catalogo::from_m3u(&texto);
             let quantidade_nova = nova.canais.len();
-            let mut combinado = catalogo_base;
-            combinado.canais.extend(nova.canais);
+            let combinado = catalogo_base.combinado_com(&nova);
             let pastas = combinado.pastas();
             Ok((combinado, pastas, quantidade_nova, "Lista remota".into()))
         });
