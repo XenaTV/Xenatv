@@ -84,23 +84,30 @@ impl Catalogo {
     /// Pastas padrão do produto mais todas as categorias originais encontradas.
     /// Os grupos de origem nunca são descartados nem renomeados.
     pub fn pastas(&self) -> Vec<(String, usize)> {
-        let mut grupos = std::collections::BTreeMap::<String, usize>::new();
-        for nome in PASTAS_PADRAO {
-            grupos.insert(nome.into(), 0);
-        }
+        let mut contagens = std::collections::HashMap::<String, usize>::new();
         for canal in &self.canais {
             let grupo = if canal.grupo.trim().is_empty() { "Outros" } else { &canal.grupo };
-            *grupos.entry(grupo.into()).or_default() += 1;
+            *contagens.entry(grupo.into()).or_default() += 1;
+
             if let Some(padrao) = categoria_padrao(grupo) {
                 if padrao != grupo {
-                    *grupos.entry(padrao.into()).or_default() += 1;
-                    if padrao == "Filmes" || padrao == "Séries" {
-                        *grupos.entry("Filmes e Séries".into()).or_default() += 1;
-                    }
+                    *contagens.entry(padrao.into()).or_default() += 1;
+                }
+                if padrao == "Filmes" || padrao == "Séries" {
+                    *contagens.entry("Filmes e Séries".into()).or_default() += 1;
                 }
             }
         }
-        grupos.into_iter().collect()
+
+        // Mantém a ordem editorial das pastas padrão; grupos de provedores vêm depois.
+        let mut resultado = Vec::new();
+        for nome in PASTAS_PADRAO {
+            resultado.push((nome.to_string(), contagens.remove(nome).unwrap_or(0)));
+        }
+        let mut adicionais: Vec<_> = contagens.into_iter().collect();
+        adicionais.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        resultado.extend(adicionais);
+        resultado
     }
 
     pub fn filtrar(&self, pasta: &str, busca: &str) -> Vec<usize> {
@@ -252,6 +259,21 @@ mod tests {
         assert_eq!(catalogo.canais[0].nome, "Canal, edição especial");
         assert_eq!(catalogo.canais[0].grupo, "Filmes, Brasil");
         assert_eq!(catalogo.canais[0].logo.as_deref(), Some("https://img.invalid/a b.png"));
+    }
+
+    #[test]
+    fn mantem_ordem_das_pastas_padrao_e_contagem_agregada() {
+        let m3u = "#EXTM3U\n#EXTINF:-1 group-title=\"Filmes\",Filme A\nhttps://a.invalid/filme\n#EXTINF:-1 group-title=\"Séries\",Série B\nhttps://a.invalid/serie\n";
+        let catalogo = Catalogo::from_m3u(m3u);
+        let pastas = catalogo.pastas();
+        let nomes: Vec<_> = pastas.iter().map(|(nome, _)| nome.as_str()).collect();
+        assert_eq!(nomes[0], "TV Aberta");
+        assert_eq!(nomes[1], "Filmes e Séries");
+        assert_eq!(nomes[2], "Filmes");
+        assert_eq!(nomes[3], "Séries");
+        assert_eq!(pastas[1].1, 2);
+        assert_eq!(pastas[2].1, 1);
+        assert_eq!(pastas[3].1, 1);
     }
 
     #[test]
