@@ -1092,11 +1092,12 @@ namespace XenaTV.Windows
                 string ext = Value(Get(data, "container_extension"), type == "Live" ? "ts" : "mp4");
                 string url = type == "Series" ? "" : BuildStreamUri(source, path, providerId, ext);
                 string logo = Value(Get(data, type == "Series" ? "cover" : "stream_icon"), "");
+                string epgChannelId = Value(Get(data, "epg_channel_id"), "");
                 if (output.Count >= MaxItems)
                     throw new InvalidDataException("O catálogo excede o limite de 1.000.000 de itens.");
                 output.Add(new CatalogItem {
                     Id = Hash(source.Id + "|" + type + "|" + providerId), SourceId = source.Id,
-                    Name = name, Type = type, Category = category, Url = url, Logo = logo,
+                    Name = name, Type = type, Category = category, Url = url, Logo = logo, TvgId = epgChannelId,
                     ProviderId = providerId, UserAgent = source.UserAgent, Referer = source.Referer
                 });
                 if (progress != null && output.Count % 5000 == 0) progress(output.Count);
