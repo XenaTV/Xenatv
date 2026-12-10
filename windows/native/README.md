@@ -4,16 +4,19 @@ This is an isolated native Windows prototype based on the SaimoWin architecture 
 
 ## Implemented in this milestone
 - Native fullscreen XenaTV shell with the requested navigation: Buscar, Início, Ao Vivo, Eventos, Filmes e Séries, Favoritos, Jogos and Configurações.
+- Home dashboard with live counts for channels, active folders, favorites and recent items, plus shortcuts for Live TV, Films and Series, and list import.
+- Settings view that detects the mpv executable and displays its actual path; Events and Games explicitly show that live data sources are not connected yet, rather than displaying invented schedules or scores.
 - Transparent, always-on-top glass overlay designed to sit above the mpv video window.
 - M3U/M3U8 file picker (supports selecting multiple files) and command-line import for local lists; imported lists are appended to the current catalog instead of replacing previously loaded entries.
 - Remote M3U/M3U8 import over HTTP/HTTPS runs off the UI thread, with connect/read timeouts and a 128 MB cap; source addresses are not persisted.
 - Xtream Codes connection requests an M3U Plus playlist using server, username and password. Credentials are session-only, the password field clears at request start, errors do not echo credentials, and redirects are disabled on credential-bearing requests. Prefer HTTPS.
 - Parser preserves entries with EXTINF and standalone stream URLs, original source groups, duplicate names, channels without a group, quoted metadata with spaces, commas in display names, case-insensitive EXTINF/EXTGRP tags and EXTGRP fallback. No artificial channel cap is applied.
-- Original source folders remain available alongside XenaTV category shortcuts; Films and Series are separate filters under the combined Films and Series navigation area.
-- Real folder counts, search across channel names/source groups and virtualized channel rows.
+- Original source folders remain available alongside XenaTV category shortcuts; Films and Series are separate filters under the combined Films and Series navigation area, with a second selector for original provider subfolders in the media area.
+- Real folder counts, shared catalog snapshots, precomputed normalized search text, cached result indices and virtualized channel rows for large playlists.
 - Channel selection starts or reuses mpv and sends loadfile through mpv JSON IPC over a Windows named pipe.
-- Pause/resume, stop and volume commands are connected to mpv.
-- Favorites and up to 40 recently selected channel URLs persist under `%LOCALAPPDATA%/XenaTV/WindowsNative`, encrypted with Windows DPAPI for the current user. Legacy plaintext state is migrated when possible.
+- Pause/resume, stop and volume commands are serialized through a background IPC worker; changing streams keeps the chosen volume.
+- IPC failures are returned to the UI status. A queued load command is not treated as proof that a stream is already playing.
+- Favorites and up to 40 recently selected channel URLs persist under `%LOCALAPPDATA%/XenaTV/WindowsNative`, encrypted with Windows DPAPI for the current user. Legacy plaintext state is migrated when possible; writes use a temporary file and a recoverable backup, and persistence failures are surfaced to the UI.
 - Keyboard shortcuts: F11 fullscreen, L/G show or hide the guide, S favorite selected channel.
 
 ## mpv requirement
