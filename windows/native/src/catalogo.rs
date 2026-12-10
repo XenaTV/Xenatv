@@ -285,7 +285,7 @@ mod tests {
     #[test]
     fn prepara_indice_de_busca_sem_alterar_nome_e_grupo_exibidos() {
         let catalogo = Catalogo::from_m3u(
-            "#EXTM3U\\n#EXTINF:-1 group-title=\"Notícias\",TV São Luís\\nhttps://a.invalid/tv\\n"
+            "#EXTM3U\n#EXTINF:-1 group-title=\"Notícias\",TV São Luís\nhttps://a.invalid/tv\n"
         );
         assert_eq!(catalogo.canais[0].nome, "TV São Luís");
         assert_eq!(catalogo.canais[0].grupo, "Notícias");
