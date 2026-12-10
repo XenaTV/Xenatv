@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - windows-v0.1
+      - windows-playback-layout-fix
     paths:
       - "windows/**"
       - ".github/workflows/windows-build.yml"
