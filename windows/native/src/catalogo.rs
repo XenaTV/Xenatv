@@ -17,24 +17,67 @@ const PASTAS_PADRAO: [&str; 10] = [
 ];
 
 impl Catalogo {
+    /// Importa M3U/M3U8 sem limitar a quantidade de entradas.
+    /// Mantém entradas duplicadas e o grupo de origem exatamente como veio.
     pub fn from_m3u(texto: &str) -> Self {
         let mut canais = Vec::new();
-        let mut meta: Option<String> = None;
+        let mut info_pendente: Option<String> = None;
+        let mut grupo_extgrp: Option<String> = None;
+
         for raw in texto.lines() {
-            let line = raw.trim();
-            if line.is_empty() { continue; }
-            if line.starts_with("#EXTINF:") {
-                meta = Some(line.to_string());
+            let line = raw.trim().trim_start_matches('\u{feff}').trim();
+            if line.is_empty() {
                 continue;
             }
-            if line.starts_with('#') { continue; }
-            if let Some(info) = meta.take() {
-                let nome = info.rsplit_once(',').map(|(_, n)| n.trim()).filter(|n| !n.is_empty()).unwrap_or("Canal sem nome");
-                let grupo = atributo(&info, "group-title").unwrap_or_else(|| "Outros".into());
-                let logo = atributo(&info, "tvg-logo");
-                canais.push(Canal { nome: nome.into(), grupo, logo, url: line.into() });
+
+            if line.starts_with("#EXTINF:") || line.starts_with("#extinf:") {
+                info_pendente = Some(line.to_string());
+                grupo_extgrp = None;
+                continue;
             }
+
+            if let Some(valor) = line.strip_prefix("#EXTGRP:").or_else(|| line.strip_prefix("#extgrp:")) {
+                let valor = valor.trim();
+                if !valor.is_empty() {
+                    grupo_extgrp = Some(valor.to_string());
+                }
+                continue;
+            }
+
+            if line.starts_with('#') {
+                continue;
+            }
+
+            if let Some(info) = info_pendente.take() {
+                let atributos = atributos_extinf(&info);
+                let nome_exibicao = nome_extinf(&info);
+                let nome = if !nome_exibicao.is_empty() {
+                    nome_exibicao
+                } else {
+                    atributos.get("tvg-name").cloned().filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "Canal sem nome".into())
+                };
+
+                let grupo = atributos.get("group-title")
+                    .filter(|s| !s.trim().is_empty())
+                    .cloned()
+                    .or_else(|| grupo_extgrp.take())
+                    .unwrap_or_else(|| "Outros".into());
+
+                let logo = atributos.get("tvg-logo")
+                    .filter(|s| !s.trim().is_empty())
+                    .cloned();
+
+                canais.push(Canal {
+                    nome,
+                    grupo,
+                    logo,
+                    url: line.to_string(),
+                });
+            }
+            grupo_extgrp = None;
         }
+
         Self { canais }
     }
 
@@ -42,7 +85,9 @@ impl Catalogo {
     /// Os grupos de origem nunca são descartados nem renomeados.
     pub fn pastas(&self) -> Vec<(String, usize)> {
         let mut grupos = std::collections::BTreeMap::<String, usize>::new();
-        for nome in PASTAS_PADRAO { grupos.insert(nome.into(), 0); }
+        for nome in PASTAS_PADRAO {
+            grupos.insert(nome.into(), 0);
+        }
         for canal in &self.canais {
             let grupo = if canal.grupo.trim().is_empty() { "Outros" } else { &canal.grupo };
             *grupos.entry(grupo.into()).or_default() += 1;
@@ -70,6 +115,78 @@ impl Catalogo {
     }
 }
 
+/// Divide a linha EXTINF na primeira vírgula que esteja fora de aspas.
+fn nome_extinf(info: &str) -> String {
+    let mut em_aspas = false;
+    for (indice, caractere) in info.char_indices() {
+        if caractere == '"' {
+            em_aspas = !em_aspas;
+        } else if caractere == ',' && !em_aspas {
+            return info[indice + caractere.len_utf8()..].trim().to_string();
+        }
+    }
+    String::new()
+}
+
+/// Lê atributos key=value com valores entre aspas ou sem aspas.
+fn atributos_extinf(info: &str) -> std::collections::HashMap<String, String> {
+    let mut resultado = std::collections::HashMap::new();
+    let bytes = info.as_bytes();
+    let mut i = 0;
+
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'#' || bytes[i] == b':') {
+            i += 1;
+        }
+
+        let inicio_chave = i;
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-' || bytes[i] == b'_') {
+            i += 1;
+        }
+        if inicio_chave == i {
+            i += 1;
+            continue;
+        }
+        let chave = String::from_utf8_lossy(&bytes[inicio_chave..i]).to_ascii_lowercase();
+
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+
+        let valor = if i < bytes.len() && bytes[i] == b'"' {
+            i += 1;
+            let inicio_valor = i;
+            while i < bytes.len() && bytes[i] != b'"' {
+                i += 1;
+            }
+            let valor = String::from_utf8_lossy(&bytes[inicio_valor..i]).to_string();
+            if i < bytes.len() {
+                i += 1;
+            }
+            valor
+        } else {
+            let inicio_valor = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b',' {
+                i += 1;
+            }
+            String::from_utf8_lossy(&bytes[inicio_valor..i]).to_string()
+        };
+
+        if !valor.is_empty() {
+            resultado.insert(chave, valor);
+        }
+    }
+
+    resultado
+}
+
 /// Classificação auxiliar para as pastas principais. O grupo original continua
 /// disponível como pasta independente, então nenhum agrupamento apaga a origem.
 fn categoria_padrao(grupo: &str) -> Option<&'static str> {
@@ -85,15 +202,6 @@ fn categoria_padrao(grupo: &str) -> Option<&'static str> {
     else if g.contains("variedade") || g.contains("variety") { Some("Variedades") }
     else if g.contains("adult") { Some("Adulto") }
     else { None }
-}
-
-fn atributo(texto: &str, chave: &str) -> Option<String> {
-    let marcador = format!("{chave}=\"");
-    let inicio = texto.find(&marcador)? + marcador.len();
-    let resto = &texto[inicio..];
-    let fim = resto.find('"')?;
-    let valor = resto[..fim].trim();
-    (!valor.is_empty()).then(|| valor.to_string())
 }
 
 #[cfg(test)]
@@ -128,5 +236,22 @@ mod tests {
         assert_eq!(catalogo.canais.len(), 2);
         assert_eq!(catalogo.canais[0].grupo, "Outros");
         assert_eq!(catalogo.canais[1].grupo, "Outros");
+    }
+
+    #[test]
+    fn respeita_virgulas_no_nome_e_atributos_com_espacos() {
+        let m3u = "#EXTM3U\n#EXTINF:-1 tvg-name=\"Nome alternativo\" tvg-logo=\"https://img.invalid/a b.png\" group-title=\"Filmes, Brasil\",Canal, edição especial\nhttps://video.invalid/a.m3u8\n";
+        let catalogo = Catalogo::from_m3u(m3u);
+        assert_eq!(catalogo.canais[0].nome, "Canal, edição especial");
+        assert_eq!(catalogo.canais[0].grupo, "Filmes, Brasil");
+        assert_eq!(catalogo.canais[0].logo.as_deref(), Some("https://img.invalid/a b.png"));
+    }
+
+    #[test]
+    fn aceita_extgrp_e_tvg_name_quando_nome_de_exibicao_falta() {
+        let m3u = "#EXTM3U\n#EXTINF:-1 tvg-name=\"Canal de teste\"\n#EXTGRP:Notícias locais\nhttps://video.invalid/teste\n";
+        let catalogo = Catalogo::from_m3u(m3u);
+        assert_eq!(catalogo.canais[0].nome, "Canal de teste");
+        assert_eq!(catalogo.canais[0].grupo, "Notícias locais");
     }
 }
