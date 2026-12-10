@@ -184,7 +184,8 @@ pub fn parsear_xmltv(xml: &str) -> Result<Guia, String> {
     }
 
     let mut leitor = Reader::from_str(xml);
-    leitor.config_mut().trim_text(true);
+    // Preserva espaços nas bordas de fragmentos separados por entidades/CDATA.
+    leitor.config_mut().trim_text(false);
 
     let mut guia = Guia::default();
     let mut canal_atual: Option<CanalEmLeitura> = None;
@@ -243,6 +244,25 @@ pub fn parsear_xmltv(xml: &str) -> Result<Guia, String> {
                     }
                 }
             }
+            Ok(Event::GeneralRef(referencia)) => {
+                if let Some(campo) = campo_atual {
+                    let valor = if let Some(caractere) = referencia.resolve_char_ref()
+                        .map_err(|_| "O XMLTV contém uma referência numérica inválida.".to_string())?
+                    {
+                        caractere.to_string()
+                    } else {
+                        quick_xml::escape::resolve_xml_entity(referencia.as_ref())
+                            .map(str::to_string)
+                            .unwrap_or_else(|| format!("&{};", referencia.as_ref()))
+                    };
+                    match campo {
+                        CampoTexto::NomeCanal => if let Some(canal) = canal_atual.as_mut() { limitar_texto(&mut canal.nome, &valor); },
+                        CampoTexto::Titulo => if let Some(programa) = programa_atual.as_mut() { limitar_texto(&mut programa.titulo, &valor); },
+                        CampoTexto::Descricao => if let Some(programa) = programa_atual.as_mut() { limitar_texto(&mut programa.descricao, &valor); },
+                        CampoTexto::Categoria => if let Some(programa) = programa_atual.as_mut() { limitar_texto(&mut programa.categoria, &valor); },
+                    }
+                }
+            }
             Ok(Event::End(elemento)) => match elemento.name().as_ref() {
                 "display-name" | "title" | "desc" | "category" => campo_atual = None,
                 "channel" => {
@@ -251,7 +271,7 @@ pub fn parsear_xmltv(xml: &str) -> Result<Guia, String> {
                             if canal.nome.trim().is_empty() { canal.nome = canal.id.clone(); }
                             if guia.canais.len() < MAX_CHANNELS {
                                 guia.canais.insert(canal.id.clone(), CanalGuia {
-                                    id: canal.id, nome: canal.nome, logo: canal.logo,
+                                    id: canal.id, nome: canal.nome.trim().to_string(), logo: canal.logo,
                                 });
                             }
                         }
@@ -372,6 +392,19 @@ mod tests {
         assert_eq!(guia.programas["globo.br"].len(), 2);
         assert_eq!(guia.programas["globo.br"][0].titulo, "Bom Dia & Companhia");
         assert_eq!(guia.programas["globo.br"][0].descricao.as_deref(), Some("Notícias, clima & esporte"));
+    }
+
+    #[test]
+    fn preserva_espacos_entidades_numericas_e_cdata_no_texto_xmltv() {
+        let xml = r#"<tv>
+<channel id="teste"><display-name>Canal &#38; <![CDATA[Mirante]]></display-name></channel>
+<programme start="20261210100000 -0300" stop="20261210110000 -0300" channel="teste">
+<title>Filme &#x2014; <![CDATA[Especial]]></title>
+</programme>
+</tv>"#;
+        let guia = parsear_xmltv(xml).unwrap();
+        assert_eq!(guia.canais["teste"].nome, "Canal & Mirante");
+        assert_eq!(guia.programas["teste"][0].titulo, "Filme — Especial");
     }
 
     #[test]
