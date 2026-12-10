@@ -135,7 +135,7 @@ impl XenaTv {
                 .filter_map(|(i, c)| self.favoritos.contains(&c.url).then_some(i)).collect(),
             "Recentes" => self.recentes.iter().filter_map(|url|
                 self.catalogo.canais.iter().position(|c| &c.url == url)).collect(),
-            "Filmes e Séries" => self.catalogo.filtrar("Filmes e Séries", ""),
+            "Filmes e Séries" => self.catalogo.filtrar(&self.pasta, ""),
             _ => self.catalogo.filtrar(&self.pasta, ""),
         };
         base.into_iter().filter(|&i| {
@@ -223,6 +223,15 @@ impl XenaTv {
                                 if ui.selectable_label(self.pasta == *nome, label).clicked() { self.pasta = nome.clone(); }
                             }
                         });
+                    });
+                    ui.separator();
+                } else if self.aba == "Filmes e Séries" {
+                    ui.horizontal_wrapped(|ui| {
+                        for nome in ["Filmes e Séries", "Filmes", "Séries"] {
+                            if ui.selectable_label(self.pasta == nome, nome).clicked() {
+                                self.pasta = nome.into();
+                            }
+                        }
                     });
                     ui.separator();
                 }
