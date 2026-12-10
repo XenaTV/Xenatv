@@ -454,9 +454,9 @@ namespace XenaTV.Windows
                             throw new InvalidDataException("A fonte XMLTV respondeu HTTP " + (int)response.StatusCode + ".");
                         if (response.ContentLength > MaxDocumentCharacters)
                             throw new InvalidDataException("O arquivo XMLTV excede o limite de 64 MiB.");
-                        using (StreamReader epgReader = new StreamReader(response.GetResponseStream(), Encoding.UTF8, true))
+                        using (Stream epgStream = response.GetResponseStream())
                         {
-                            Dictionary<string, List<EpgProgram>> feed = Parse(epgReader, cancellationToken);
+                            Dictionary<string, List<EpgProgram>> feed = Parse(epgStream, cancellationToken);
                             foreach (KeyValuePair<string, List<EpgProgram>> entry in feed)
                             {
                                 List<EpgProgram> destination;
@@ -488,10 +488,9 @@ namespace XenaTV.Windows
             return merged;
         }
 
-        public static Dictionary<string, List<EpgProgram>> Parse(TextReader input, CancellationToken cancellationToken)
+        private static XmlReaderSettings CreateReaderSettings()
         {
-            if (input == null) throw new ArgumentNullException("input");
-            XmlReaderSettings settings = new XmlReaderSettings {
+            return new XmlReaderSettings {
                 DtdProcessing = DtdProcessing.Ignore,
                 XmlResolver = null,
                 MaxCharactersInDocument = MaxDocumentCharacters,
@@ -500,67 +499,82 @@ namespace XenaTV.Windows
                 IgnoreWhitespace = true,
                 CloseInput = false
             };
+        }
+
+        public static Dictionary<string, List<EpgProgram>> Parse(Stream input, CancellationToken cancellationToken)
+        {
+            if (input == null) throw new ArgumentNullException("input");
+            using (XmlReader reader = XmlReader.Create(input, CreateReaderSettings()))
+                return ParseReader(reader, cancellationToken);
+        }
+
+        public static Dictionary<string, List<EpgProgram>> Parse(TextReader input, CancellationToken cancellationToken)
+        {
+            if (input == null) throw new ArgumentNullException("input");
+            using (XmlReader reader = XmlReader.Create(input, CreateReaderSettings()))
+                return ParseReader(reader, cancellationToken);
+        }
+
+        private static Dictionary<string, List<EpgProgram>> ParseReader(XmlReader reader, CancellationToken cancellationToken)
+        {
             Dictionary<string, List<EpgProgram>> programs = new Dictionary<string, List<EpgProgram>>(StringComparer.OrdinalIgnoreCase);
             DateTime now = DateTime.UtcNow;
             DateTime earliest = now.AddHours(-12);
             DateTime latest = now.AddHours(48);
             int total = 0;
 
-            using (XmlReader reader = XmlReader.Create(input, settings))
+            while (reader.Read())
             {
-                while (reader.Read())
+                cancellationToken.ThrowIfCancellationRequested();
+                if (reader.NodeType != XmlNodeType.Element || !String.Equals(reader.LocalName, "programme", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                string channel = reader.GetAttribute("channel") ?? "";
+                DateTime startUtc, stopUtc;
+                bool validStart = TryParseTimestamp(reader.GetAttribute("start"), out startUtc);
+                bool validStop = TryParseTimestamp(reader.GetAttribute("stop"), out stopUtc);
+                string title = "";
+                string description = "";
+
+                using (XmlReader subtree = reader.ReadSubtree())
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (reader.NodeType != XmlNodeType.Element || !String.Equals(reader.LocalName, "programme", StringComparison.OrdinalIgnoreCase))
-                        continue;
-
-                    string channel = reader.GetAttribute("channel") ?? "";
-                    DateTime startUtc, stopUtc;
-                    bool validStart = TryParseTimestamp(reader.GetAttribute("start"), out startUtc);
-                    bool validStop = TryParseTimestamp(reader.GetAttribute("stop"), out stopUtc);
-                    string title = "";
-                    string description = "";
-
-                    using (XmlReader subtree = reader.ReadSubtree())
+                    subtree.Read();
+                    while (subtree.Read())
                     {
-                        subtree.Read();
-                        while (subtree.Read())
+                        if (subtree.NodeType != XmlNodeType.Element) continue;
+                        if (String.Equals(subtree.LocalName, "title", StringComparison.OrdinalIgnoreCase))
                         {
-                            if (subtree.NodeType != XmlNodeType.Element) continue;
-                            if (String.Equals(subtree.LocalName, "title", StringComparison.OrdinalIgnoreCase))
-                            {
-                                string language = subtree.GetAttribute("lang") ?? "";
-                                string value = subtree.ReadElementContentAsString().Trim();
-                                if (title.Length == 0 || language.StartsWith("pt", StringComparison.OrdinalIgnoreCase))
-                                    title = value;
-                            }
-                            else if (String.Equals(subtree.LocalName, "desc", StringComparison.OrdinalIgnoreCase))
-                            {
-                                string value = subtree.ReadElementContentAsString().Trim();
-                                if (description.Length == 0) description = value;
-                            }
+                            string language = subtree.GetAttribute("lang") ?? "";
+                            string value = subtree.ReadElementContentAsString().Trim();
+                            if (title.Length == 0 || language.StartsWith("pt", StringComparison.OrdinalIgnoreCase))
+                                title = value;
+                        }
+                        else if (String.Equals(subtree.LocalName, "desc", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string value = subtree.ReadElementContentAsString().Trim();
+                            if (description.Length == 0) description = value;
                         }
                     }
+                }
 
-                    if (!validStart || !validStop || String.IsNullOrWhiteSpace(channel) ||
-                        stopUtc <= startUtc || stopUtc < earliest || startUtc > latest || String.IsNullOrWhiteSpace(title))
-                        continue;
+                if (!validStart || !validStop || String.IsNullOrWhiteSpace(channel) ||
+                    stopUtc <= startUtc || stopUtc < earliest || startUtc > latest || String.IsNullOrWhiteSpace(title))
+                    continue;
 
-                    List<EpgProgram> channelPrograms;
-                    if (!programs.TryGetValue(channel, out channelPrograms))
-                    {
-                        channelPrograms = new List<EpgProgram>();
-                        programs.Add(channel, channelPrograms);
-                    }
-                    if (channelPrograms.Count < MaxProgramsPerChannel)
-                    {
-                        channelPrograms.Add(new EpgProgram {
-                            ChannelId = channel, StartUtc = startUtc, StopUtc = stopUtc,
-                            Title = title, Description = description
-                        });
-                        total++;
-                        if (total >= MaxProgramsTotal) break;
-                    }
+                List<EpgProgram> channelPrograms;
+                if (!programs.TryGetValue(channel, out channelPrograms))
+                {
+                    channelPrograms = new List<EpgProgram>();
+                    programs.Add(channel, channelPrograms);
+                }
+                if (channelPrograms.Count < MaxProgramsPerChannel)
+                {
+                    channelPrograms.Add(new EpgProgram {
+                        ChannelId = channel, StartUtc = startUtc, StopUtc = stopUtc,
+                        Title = title, Description = description
+                    });
+                    total++;
+                    if (total >= MaxProgramsTotal) break;
                 }
             }
             return programs;
