@@ -3,6 +3,7 @@ use reqwest::blocking::Client;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     io::Read,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs},
     sync::mpsc::{self, Receiver, TryRecvError},
     time::{Duration, Instant},
 };
@@ -30,33 +31,22 @@ impl Default for LogoCache {
         let (tx_pedidos, rx_pedidos) = crossbeam_channel::unbounded::<String>();
         let (tx_resultados, rx_resultados) = mpsc::channel::<Resultado>();
 
-        let cliente = Client::builder()
-            .connect_timeout(Duration::from_secs(4))
-            .timeout(Duration::from_secs(6))
-            .user_agent("XenaTV-Windows/0.1")
-            .redirect(reqwest::redirect::Policy::limited(2))
-            .build()
-            .ok();
+        for indice in 0..3 {
+            let rx = rx_pedidos.clone();
+            let tx = tx_resultados.clone();
+            let _ = std::thread::Builder::new()
+                .name(format!("xenatv-logo-{indice}"))
+                .spawn(move || loop {
+                    let url = match rx.recv() {
+                        Ok(url) => url,
+                        Err(_) => return,
+                    };
 
-        if let Some(cliente) = cliente {
-            for indice in 0..3 {
-                let rx = rx_pedidos.clone();
-                let tx = tx_resultados.clone();
-                let http = cliente.clone();
-                let _ = std::thread::Builder::new()
-                    .name(format!("xenatv-logo-{indice}"))
-                    .spawn(move || loop {
-                        let url = match rx.recv() {
-                            Ok(url) => url,
-                            Err(_) => return,
-                        };
-
-                        let resultado = baixar_logo(&http, &url);
-                        if tx.send((url, resultado)).is_err() {
-                            return;
-                        }
-                    });
-            }
+                    let resultado = baixar_logo(&url);
+                    if tx.send((url, resultado)).is_err() {
+                        return;
+                    }
+                });
         }
 
         Self {
@@ -155,15 +145,37 @@ impl LogoCache {
     }
 }
 
-fn baixar_logo(cliente: &Client, endereco: &str) -> Result<ColorImage, ()> {
+fn baixar_logo(endereco: &str) -> Result<ColorImage, ()> {
     let url = reqwest::Url::parse(endereco).map_err(|_| ())?;
+    let host = url.host_str().ok_or(())?;
     if !matches!(url.scheme(), "http" | "https")
-        || url.host_str().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
     {
         return Err(());
     }
+
+    // Resolve uma única vez, rejeita endereços privados e fixa as respostas DNS
+    // aprovadas no cliente. Redirecionamentos e proxies são desativados para
+    // impedir que uma logo maliciosa acesse a rede interna.
+    let porta = url.port_or_known_default().ok_or(())?;
+    let host_resolver = host.trim_start_matches('[').trim_end_matches(']');
+    let enderecos: Vec<SocketAddr> = (host_resolver, porta)
+        .to_socket_addrs().map_err(|_| ())?.collect();
+
+    if enderecos.is_empty() || enderecos.iter().any(|endereco| !ip_publico(endereco.ip())) {
+        return Err(());
+    }
+
+    let cliente = Client::builder()
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(6))
+        .user_agent("XenaTV-Windows/0.1")
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(host, &enderecos)
+        .build()
+        .map_err(|_| ())?;
 
     let resposta = cliente.get(url).send().map_err(|_| ())?.error_for_status().map_err(|_| ())?;
     if let Some(tamanho) = resposta.content_length() {
@@ -179,6 +191,41 @@ fn baixar_logo(cliente: &Client, endereco: &str) -> Result<ColorImage, ()> {
     }
 
     decodificar_logo(&bytes)
+}
+
+/// Aceita apenas IPs globalmente roteáveis para requisições de imagens.
+fn ip_publico(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let o = ip.octets();
+            !(ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_broadcast()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || o[0] == 0
+                || (o[0] == 100 && (64..=127).contains(&o[1]))
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+                || (o[0] == 192 && o[1] == 0 && o[2] == 2)
+                || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
+                || (o[0] == 198 && o[1] == 51 && o[2] == 100)
+                || (o[0] == 203 && o[1] == 0 && o[2] == 113)
+                || o[0] >= 224)
+        }
+        IpAddr::V6(ip) => {
+            let s = ip.segments();
+            let ipv4_mapeado = s[..5].iter().all(|parte| *parte == 0) && s[5] == 0xffff;
+            !(ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+                || ip.is_multicast()
+                || ipv4_mapeado
+                || (s[0] == 0x2001 && s[1] == 0x0db8)
+                || (s[0] == 0x0064 && s[1] == 0xff9b))
+        }
+    }
 }
 
 fn decodificar_logo(bytes: &[u8]) -> Result<ColorImage, ()> {
@@ -206,6 +253,35 @@ fn decodificar_logo(bytes: &[u8]) -> Result<ColorImage, ()> {
 mod tests {
     use super::*;
     use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+
+    #[test]
+    fn bloqueia_enderecos_ipv4_privados_e_especiais() {
+        for ip in [
+            IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)),
+            IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)),
+            IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)),
+        ] {
+            assert!(!ip_publico(ip), "{ip} precisa ser bloqueado");
+        }
+    }
+
+    #[test]
+    fn bloqueia_enderecos_ipv6_nao_publicos() {
+        for texto in ["::1", "fc00::1", "fe80::1", "ff02::1", "2001:db8::1", "::ffff:127.0.0.1"] {
+            let ip: Ipv6Addr = texto.parse().expect("endereço IPv6 válido");
+            assert!(!ip_publico(IpAddr::V6(ip)), "{ip} precisa ser bloqueado");
+        }
+    }
+
+    #[test]
+    fn aceita_enderecos_publicos() {
+        assert!(ip_publico(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))));
+        assert!(ip_publico(IpAddr::V6("2606:4700:4700::1111".parse().unwrap())));
+    }
 
     #[test]
     fn decodifica_logo_png_e_reduz_para_miniatura() {
