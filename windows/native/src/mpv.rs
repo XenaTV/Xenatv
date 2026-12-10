@@ -19,6 +19,10 @@ impl Default for MpvPlayer {
 }
 
 impl MpvPlayer {
+    pub fn caminho_executavel_detectado() -> Option<PathBuf> {
+        Self::localizar_executavel()
+    }
+
     fn localizar_executavel() -> Option<PathBuf> {
         if let Some(configurado) = std::env::var_os("XENATV_MPV_PATH").map(PathBuf::from) {
             if configurado.is_file() { return Some(configurado); }
