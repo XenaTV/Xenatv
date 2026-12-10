@@ -1,9 +1,17 @@
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TipoConteudo {
     Canal,
     Filme,
     Episodio,
     MidiaNaoClassificada,
+}
+
+impl Default for TipoConteudo {
+    fn default() -> Self {
+        Self::Canal
+    }
 }
 
 impl TipoConteudo {
@@ -21,6 +29,7 @@ pub struct Canal {
     pub logo: Option<String>,
     pub url: String,
     pub texto_busca: String,
+    #[serde(default)]
     pub tipo: TipoConteudo,
 }
 
