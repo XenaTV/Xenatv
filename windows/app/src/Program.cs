@@ -2502,6 +2502,7 @@ namespace XenaTV.Windows
         private FormWindowState _savedWindowState;
         private Rectangle _savedWindowBounds;
         private FlowLayoutPanel _guideCategoryList;
+        private readonly ToolTip _guideToolTips = new ToolTip();
         private ListView _guideChannels;
         private Label _guidePreviewTitle;
         private Label _guideEpgStatus;
@@ -2831,6 +2832,7 @@ namespace XenaTV.Windows
                 CancelCatalogFilter();
                 if (_importCancellation != null) _importCancellation.Cancel();
                 CancelEpisodeLoad();
+                _guideToolTips.Dispose();
                 if (_guideImages != null) _guideImages.Dispose();
                 _guideLogoPending.Clear();
                 _guideLogoLoaded.Clear();
@@ -3906,7 +3908,7 @@ namespace XenaTV.Windows
                 button.AutoEllipsis = true;
                 button.TextAlign = ContentAlignment.MiddleLeft;
                 button.Padding = new Padding(7, 0, 2, 0);
-                button.ToolTipText = category;
+                _guideToolTips.SetToolTip(button, category);
                 button.Click += delegate {
                     _guideActiveCategory = category;
                     _guideShown = 160;
