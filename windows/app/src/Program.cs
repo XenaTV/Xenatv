@@ -1726,6 +1726,7 @@ namespace XenaTV.Windows
         private readonly Label _status = new Label();
         private readonly Label _playerStatus = new Label();
         private readonly Panel _video = new Panel();
+        private Button _playPauseButton;
         private readonly Timer _filterTimer = new Timer();
         private readonly Timer _playerTimer = new Timer();
         private readonly List<Button> _importButtons = new List<Button>();
@@ -1863,15 +1864,19 @@ namespace XenaTV.Windows
             _video.Dock = DockStyle.Fill; _video.BackColor = Color.Black;
             player.Controls.Add(_video, 0, 0);
             FlowLayoutPanel controls = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(18, 16, 25), Padding = new Padding(8, 6, 8, 5), WrapContents = false };
-            Button play = StyledButton("▶ / ⏸", false); play.Width = 95; play.Click += delegate { LibVlcPlayer.Pause(); };
+            _playPauseButton = StyledButton("▶ / ⏸", false);
+            _playPauseButton.Width = 112;
+            _playPauseButton.Click += delegate { LibVlcPlayer.Pause(); };
             Button stop = StyledButton("PARAR", false); stop.Width = 82; stop.Click += delegate {
                 LibVlcPlayer.Stop();
                 _playingItem = null;
                 _playerErrorReported = false;
                 _playerStatus.Text = "Reprodução parada";
+                _playPauseButton.Text = "▶ / ⏸";
+                _playerStatus.ForeColor = Color.FromArgb(183, 174, 198);
             };
             _playerStatus.AutoSize = false; _playerStatus.Width = 450; _playerStatus.Height = 31; _playerStatus.TextAlign = ContentAlignment.MiddleLeft; _playerStatus.ForeColor = Color.FromArgb(183, 174, 198);
-            controls.Controls.Add(play); controls.Controls.Add(stop); controls.Controls.Add(_playerStatus);
+            controls.Controls.Add(_playPauseButton); controls.Controls.Add(stop); controls.Controls.Add(_playerStatus);
             player.Controls.Add(controls, 0, 1);
             _status.Dock = DockStyle.Fill; _status.ForeColor = Color.FromArgb(151, 143, 167);
             player.Controls.Add(_status, 0, 2);
@@ -2253,6 +2258,8 @@ namespace XenaTV.Windows
                 LibVlcPlayer.Play(item, _video.Handle);
                 _playingItem = item;
                 _playerErrorReported = false;
+                _playerPauseReset();
+                _playerStatus.ForeColor = Color.FromArgb(216, 184, 126);
                 _playerStatus.Text = "Solicitação enviada ao LibVLC · abrindo mídia…";
             }
             catch (Exception ex)
@@ -2266,15 +2273,45 @@ namespace XenaTV.Windows
             }
         }
 
+        private void _playerPauseReset()
+        {
+            if (_playPauseButton != null) _playPauseButton.Text = "▶ / ⏸";
+        }
+
         private void UpdatePlayerState()
         {
             if (!LibVlcPlayer.Available) return;
             int state = LibVlcPlayer.State();
-            if (state == 1 || state == 2) _playerStatus.Text = state == 1 ? "Abrindo mídia…" : "Carregando buffer…";
-            else if (state == 3 && _playingItem != null) _playerStatus.Text = "Reproduzindo: " + _playingItem.Name;
-            else if (state == 4 && _playingItem != null) _playerStatus.Text = "Pausado: " + _playingItem.Name;
-            else if (state == 5) _playerStatus.Text = "Reprodução parada.";
-            else if (state == 6) _playerStatus.Text = "Reprodução concluída.";
+            if (state == 1 || state == 2)
+            {
+                _playPauseButton.Text = "▶ / ⏸";
+                _playerStatus.ForeColor = Color.FromArgb(216, 184, 126);
+                _playerStatus.Text = state == 1 ? "Abrindo mídia…" : "Carregando buffer…";
+            }
+            else if (state == 3 && _playingItem != null)
+            {
+                _playPauseButton.Text = "⏸  PAUSAR";
+                _playerStatus.ForeColor = Color.FromArgb(137, 211, 174);
+                _playerStatus.Text = "Reproduzindo: " + _playingItem.Name;
+            }
+            else if (state == 4 && _playingItem != null)
+            {
+                _playPauseButton.Text = "▶  RETOMAR";
+                _playerStatus.ForeColor = Color.FromArgb(190, 171, 224);
+                _playerStatus.Text = "Pausado: " + _playingItem.Name;
+            }
+            else if (state == 5)
+            {
+                _playPauseButton.Text = "▶ / ⏸";
+                _playerStatus.ForeColor = Color.FromArgb(183, 174, 198);
+                _playerStatus.Text = "Reprodução parada.";
+            }
+            else if (state == 6)
+            {
+                _playPauseButton.Text = "▶ / ⏸";
+                _playerStatus.ForeColor = Color.FromArgb(137, 211, 174);
+                _playerStatus.Text = "Reprodução concluída.";
+            }
             else if (state == 7 && !_playerErrorReported)
             {
                 _playerErrorReported = true;
@@ -2283,6 +2320,8 @@ namespace XenaTV.Windows
                 if (nativeError.Length > 320) nativeError = nativeError.Substring(0, 320) + "…";
                 string detail = String.IsNullOrWhiteSpace(nativeError) ? "O runtime não forneceu detalhes adicionais." : nativeError;
                 string logPath = AppDiagnostics.Write("player-state-error", null, null, _playingItem, "LibVLC state=7; media-type=" + type + "; detail=" + detail);
+                _playPauseButton.Text = "▶ / ⏸";
+                _playerStatus.ForeColor = Color.FromArgb(224, 137, 137);
                 _playerStatus.Text = "Falha de reprodução: " + detail;
                 string logNotice = logPath == null ? "\nO log diagnóstico não pôde ser gravado." : "\nDiagnóstico local: " + logPath;
                 MessageBox.Show(this, "O LibVLC aceitou a solicitação, mas depois informou falha de reprodução. Tipo: " + type + ". Detalhe: " + detail + logNotice,
