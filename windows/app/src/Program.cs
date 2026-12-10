@@ -2525,6 +2525,11 @@ namespace XenaTV.Windows
         private bool _seekDragging;
         private Form _fullScreenForm;
         private Panel _fullScreenVideo;
+        private TrackBar _fullScreenSeekBar;
+        private TrackBar _fullScreenVolumeBar;
+        private Label _fullScreenTimeLabel;
+        private bool _fullScreenSeekDragging;
+        private readonly Timer _fullScreenUiTimer = new Timer();
         private readonly Timer _filterTimer = new Timer();
         private readonly Timer _playerTimer = new Timer();
         private readonly List<Button> _importButtons = new List<Button>();
@@ -2578,6 +2583,8 @@ namespace XenaTV.Windows
                 if (_homeHeroPanel != null && !_homeHeroPanel.IsDisposed) _homeHeroPanel.Invalidate();
                 if (_homeHeroFadeProgress >= 1F) _homeHeroTransitionTimer.Stop();
             };
+            _fullScreenUiTimer.Interval = 400;
+            _fullScreenUiTimer.Tick += UpdateFullScreenControls;
             BuildLayout();
             SetImportControls(false);
             _status.Text = "Carregando catálogo local em segundo plano…";
@@ -2802,7 +2809,7 @@ namespace XenaTV.Windows
             FormClosing += delegate {
                 CloseFullScreen(false);
                 _closing = true;
-                _filterTimer.Stop(); _playerTimer.Stop(); _epgUiTimer.Stop(); _navigationTimer.Stop(); _homeHeroTransitionTimer.Stop();
+                _filterTimer.Stop(); _playerTimer.Stop(); _epgUiTimer.Stop(); _navigationTimer.Stop(); _homeHeroTransitionTimer.Stop(); _fullScreenUiTimer.Stop();
                 if (_epgLoadCancellation != null) { _epgLoadCancellation.Cancel(); _epgLoadCancellation = null; }
                 if (_guideFilterCancellation != null) { _guideFilterCancellation.Cancel(); _guideFilterCancellation = null; }
                 PersistPlaybackProgress(true);
@@ -2843,7 +2850,7 @@ namespace XenaTV.Windows
             // Keep the exact same WinForms video surface/ HWND that LibVLC is already
             // rendering into. Rebinding libvlc_media_player_set_hwnd while playback is
             // active can leave the renderer attached to the old target (black screen).
-            screen.FormClosing += delegate { RestoreVideoSurface(screen); };
+            screen.FormClosing += delegate { RestoreVideoSurface(screen); _fullScreenUiTimer.Stop(); };
             screen.KeyDown += delegate(object sender, KeyEventArgs e) {
                 if (e.KeyCode == Keys.Escape || e.KeyCode == Keys.F11)
                 {
@@ -2872,6 +2879,10 @@ namespace XenaTV.Windows
                 }
                 if (_fullScreenButton != null && !_fullScreenButton.IsDisposed)
                     _fullScreenButton.Text = "TELA CHEIA";
+                _fullScreenSeekBar = null;
+                _fullScreenVolumeBar = null;
+                _fullScreenTimeLabel = null;
+                _fullScreenSeekDragging = false;
             };
 
             try
@@ -2880,9 +2891,14 @@ namespace XenaTV.Windows
                 screen.Controls.Add(_video);
                 _video.Dock = DockStyle.Fill;
                 _video.Margin = Padding.Empty;
+                Panel controlsOverlay = BuildFullScreenControls(screen);
+                screen.Controls.Add(controlsOverlay);
+                controlsOverlay.BringToFront();
                 screen.Show(this);
                 screen.Activate();
                 screen.Focus();
+                _fullScreenUiTimer.Start();
+                UpdateFullScreenControls(null, EventArgs.Empty);
                 _fullScreenButton.Text = "SAIR TELA CHEIA";
             }
             catch
@@ -2893,6 +2909,107 @@ namespace XenaTV.Windows
                 try { if (!screen.IsDisposed) screen.Close(); } catch { }
                 throw;
             }
+        }
+
+        private Panel BuildFullScreenControls(Form screen)
+        {
+            Panel overlay = new Panel {
+                Dock = DockStyle.Bottom, Height = 68,
+                BackColor = Color.FromArgb(238, 12, 10, 20),
+                Padding = new Padding(12, 8, 12, 7), Margin = Padding.Empty
+            };
+            FlowLayoutPanel row = new FlowLayoutPanel {
+                Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false, BackColor = Color.Transparent,
+                Padding = new Padding(0), Margin = Padding.Empty
+            };
+
+            Button pause = StyledButton("⏸  PAUSAR", false);
+            pause.Width = 102; pause.Height = 42; pause.Margin = new Padding(2, 4, 5, 2);
+            pause.Click += delegate { LibVlcPlayer.Pause(); };
+            Button back = StyledButton("−10 s", false);
+            back.Width = 64; back.Height = 42; back.Margin = new Padding(2, 4, 3, 2);
+            back.Click += delegate { SeekBySeconds(-10); };
+            Button forward = StyledButton("+10 s", false);
+            forward.Width = 64; forward.Height = 42; forward.Margin = new Padding(2, 4, 5, 2);
+            forward.Click += delegate { SeekBySeconds(10); };
+
+            _fullScreenSeekBar = new TrackBar {
+                Minimum = 0, Maximum = 1000, SmallChange = 1, LargeChange = 25,
+                TickStyle = TickStyle.None, AutoSize = false, Height = 35,
+                Width = Math.Max(180, Math.Min(520, screen.ClientSize.Width / 3)),
+                BackColor = Color.FromArgb(12, 10, 20), Enabled = false,
+                Margin = new Padding(2, 7, 4, 0)
+            };
+            _fullScreenTimeLabel = new Label {
+                Text = "0:00 / --:--", Width = 112, Height = 42,
+                TextAlign = ContentAlignment.MiddleCenter,
+                ForeColor = Color.FromArgb(216, 207, 232),
+                Font = new Font("Segoe UI", 8F),
+                Margin = new Padding(0, 4, 4, 0)
+            };
+            _fullScreenSeekBar.MouseDown += delegate { _fullScreenSeekDragging = true; };
+            _fullScreenSeekBar.MouseUp += delegate {
+                _fullScreenSeekDragging = false;
+                long duration = LibVlcPlayer.LengthMs();
+                if (duration > 0) LibVlcPlayer.SetTimeMs(SeekTimeForValue(_fullScreenSeekBar.Value, duration));
+                UpdateFullScreenControls(null, EventArgs.Empty);
+            };
+
+            Label volumeLabel = new Label {
+                Text = "VOL", Width = 32, Height = 42,
+                TextAlign = ContentAlignment.MiddleCenter,
+                ForeColor = Color.FromArgb(184, 174, 201),
+                Font = new Font("Segoe UI", 7.5F, FontStyle.Bold),
+                Margin = new Padding(2, 4, 0, 0)
+            };
+            _fullScreenVolumeBar = new TrackBar {
+                Minimum = 0, Maximum = 100, Value = Math.Max(0, Math.Min(100, LibVlcPlayer.Volume())),
+                SmallChange = 1, LargeChange = 5, TickStyle = TickStyle.None,
+                AutoSize = false, Height = 35, Width = 100,
+                BackColor = Color.FromArgb(12, 10, 20),
+                Enabled = LibVlcPlayer.Available,
+                Margin = new Padding(0, 7, 5, 0)
+            };
+            _fullScreenVolumeBar.Scroll += delegate { LibVlcPlayer.SetVolume(_fullScreenVolumeBar.Value); };
+
+            Button exit = StyledButton("SAIR", true);
+            exit.Width = 80; exit.Height = 42; exit.Margin = new Padding(3, 4, 2, 2);
+            exit.Click += delegate { CloseFullScreen(true); };
+
+            row.Controls.Add(pause);
+            row.Controls.Add(back);
+            row.Controls.Add(forward);
+            row.Controls.Add(_fullScreenSeekBar);
+            row.Controls.Add(_fullScreenTimeLabel);
+            row.Controls.Add(volumeLabel);
+            row.Controls.Add(_fullScreenVolumeBar);
+            row.Controls.Add(exit);
+            overlay.Controls.Add(row);
+            return overlay;
+        }
+
+        private void UpdateFullScreenControls(object sender, EventArgs e)
+        {
+            if (_fullScreenForm == null || _fullScreenForm.IsDisposed ||
+                _fullScreenSeekBar == null || _fullScreenSeekBar.IsDisposed) return;
+            long position = LibVlcPlayer.TimeMs();
+            long duration = LibVlcPlayer.LengthMs();
+            bool canSeek = duration > 0 && position >= 0;
+            _fullScreenSeekBar.Enabled = canSeek;
+            if (canSeek)
+            {
+                if (!_fullScreenSeekDragging)
+                    _fullScreenSeekBar.Value = TimeToSeekValue(position, duration);
+                if (_fullScreenTimeLabel != null)
+                    _fullScreenTimeLabel.Text = FormatProgressTime(position) + " / " + FormatProgressTime(duration);
+            }
+            else if (_fullScreenTimeLabel != null) _fullScreenTimeLabel.Text = "0:00 / --:--";
+
+            int volume = LibVlcPlayer.Volume();
+            if (_fullScreenVolumeBar != null && !_fullScreenVolumeBar.IsDisposed &&
+                !_fullScreenVolumeBar.Focused && volume >= 0 && volume <= 100)
+                _fullScreenVolumeBar.Value = volume;
         }
 
         private void RestoreVideoSurface(Form screen)
