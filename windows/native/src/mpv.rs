@@ -133,6 +133,7 @@ impl MpvPlayer {
         self.garantir_iniciado()?;
         if let Ok(mut erro) = self.ultimo_erro.lock() { *erro = None; }
         self.enviar(serde_json::json!({"command": ["set_property", "volume", volume]}))?;
+        self.enviar(serde_json::json!({"command": ["set_property", "pause", false]}))?;
         self.enviar(serde_json::json!({"command": ["loadfile", url, "replace"]}))?;
         Ok(())
     }
