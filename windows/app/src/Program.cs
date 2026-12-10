@@ -997,8 +997,7 @@ namespace XenaTV.Windows
         }
 
         private static MemoryStream ReadLimited(Stream input, int maxBytes)
-        {
-            MemoryStream output = new MemoryStream();
+        {            MemoryStream output = new MemoryStream();
             try
             {
                 byte[] block = new byte[65536];
@@ -1306,6 +1305,9 @@ namespace XenaTV.Windows
         private const int CardHeight = 270;
         private const int Gap = 18;
         private IList<CatalogItem> _items = new List<CatalogItem>();
+        private readonly Dictionary<string, Image> _artwork = new Dictionary<string, Image>(StringComparer.Ordinal);
+        private readonly HashSet<string> _artworkPending = new HashSet<string>(StringComparer.Ordinal);
+        private readonly object _artworkGate = new object();
         private int _selectedIndex = -1;
         private int _hoverIndex = -1;
         public event Action<CatalogItem> ItemActivated;
@@ -1392,7 +1394,7 @@ namespace XenaTV.Windows
             e.Graphics.Restore(state);
         }
 
-        private static void DrawCard(Graphics graphics, Rectangle bounds, CatalogItem item, bool selected, bool hovered)
+        private void DrawCard(Graphics graphics, Rectangle bounds, CatalogItem item, bool selected, bool hovered)
         {
             Rectangle poster = new Rectangle(bounds.X + 1, bounds.Y + 1, bounds.Width - 2, 167);
             Rectangle information = new Rectangle(bounds.X + 1, bounds.Y + 165, bounds.Width - 2, bounds.Height - 166);
@@ -1404,19 +1406,52 @@ namespace XenaTV.Windows
                 graphics.FillPath(cardFill, path);
                 graphics.DrawPath(border, path);
             }
+
+            Image artwork = GetArtwork(item);
             using (GraphicsPath artPath = Rounded(poster, 12))
-            using (LinearGradientBrush art = new LinearGradientBrush(poster, Color.FromArgb(64, accent), Color.FromArgb(13, 16, 27), 135F))
-            using (Pen glow = new Pen(Color.FromArgb(90, accent), 2F))
-            using (SolidBrush text = new SolidBrush(Color.FromArgb(220, 255, 255, 255)))
-            using (SolidBrush orb = new SolidBrush(Color.FromArgb(42, accent)))
-            using (Font monogramFont = new Font("Segoe UI Light", 43F, FontStyle.Regular))
             {
-                graphics.FillPath(art, artPath);
-                graphics.DrawEllipse(glow, poster.Right - 78, poster.Y + 21, 48, 48);
-                graphics.DrawEllipse(glow, poster.Right - 63, poster.Y + 32, 50, 50);
-                graphics.FillEllipse(orb, poster.X + 15, poster.Y + 28, 72, 72);
-                string monogram = String.IsNullOrWhiteSpace(item.Name) ? "X" : item.Name.Trim().Substring(0, 1).ToUpperInvariant();
-                graphics.DrawString(monogram, monogramFont, text, poster.X + 25, poster.Y + 38);
+                GraphicsState artState = graphics.Save();
+                graphics.SetClip(artPath);
+                if (artwork != null)
+                {
+                    Rectangle destination = poster;
+                    if (item.Type == "Live")
+                    {
+                        using (LinearGradientBrush background = new LinearGradientBrush(poster, Color.FromArgb(37, 32, 48), Color.FromArgb(12, 15, 23), 90F))
+                            graphics.FillRectangle(background, poster);
+                        float scale = Math.Min((float)(poster.Width - 26) / artwork.Width, (float)(poster.Height - 42) / artwork.Height);
+                        int w = Math.Max(1, (int)(artwork.Width * scale));
+                        int h = Math.Max(1, (int)(artwork.Height * scale));
+                        destination = new Rectangle(poster.X + (poster.Width - w) / 2, poster.Y + (poster.Height - h) / 2, w, h);
+                    }
+                    else
+                    {
+                        float scale = Math.Max((float)poster.Width / artwork.Width, (float)poster.Height / artwork.Height);
+                        int w = Math.Max(1, (int)(artwork.Width * scale));
+                        int h = Math.Max(1, (int)(artwork.Height * scale));
+                        destination = new Rectangle(poster.X + (poster.Width - w) / 2, poster.Y + (poster.Height - h) / 2, w, h);
+                    }
+                    graphics.DrawImage(artwork, destination);
+                    using (LinearGradientBrush shade = new LinearGradientBrush(poster, Color.FromArgb(75, 4, 5, 10), Color.FromArgb(8, 4, 5, 10), 90F))
+                        graphics.FillRectangle(shade, poster);
+                }
+                else
+                {
+                    using (LinearGradientBrush art = new LinearGradientBrush(poster, Color.FromArgb(64, accent), Color.FromArgb(13, 16, 27), 135F))
+                    using (Pen glow = new Pen(Color.FromArgb(90, accent), 2F))
+                    using (SolidBrush text = new SolidBrush(Color.FromArgb(220, 255, 255, 255)))
+                    using (SolidBrush orb = new SolidBrush(Color.FromArgb(42, accent)))
+                    using (Font monogramFont = new Font("Segoe UI Light", 43F, FontStyle.Regular))
+                    {
+                        graphics.FillRectangle(art, poster);
+                        graphics.DrawEllipse(glow, poster.Right - 78, poster.Y + 21, 48, 48);
+                        graphics.DrawEllipse(glow, poster.Right - 63, poster.Y + 32, 50, 50);
+                        graphics.FillEllipse(orb, poster.X + 15, poster.Y + 28, 72, 72);
+                        string monogram = String.IsNullOrWhiteSpace(item.Name) ? "X" : item.Name.Trim().Substring(0, 1).ToUpperInvariant();
+                        graphics.DrawString(monogram, monogramFont, text, poster.X + 25, poster.Y + 38);
+                    }
+                }
+                graphics.Restore(artState);
             }
 
             Rectangle badge = new Rectangle(poster.X + 10, poster.Y + 10, 74, 22);
@@ -1434,6 +1469,89 @@ namespace XenaTV.Windows
                 TextRenderer.DrawText(graphics, item.Name ?? "Sem título", titleFont, title, Color.FromArgb(239, 234, 247), TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             using (Font categoryFont = new Font("Segoe UI", 8F))
                 TextRenderer.DrawText(graphics, String.IsNullOrWhiteSpace(item.Category) ? "Sem categoria" : item.Category, categoryFont, category, Color.FromArgb(154, 145, 171), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+
+        private Image GetArtwork(CatalogItem item)
+        {
+            if (item == null || String.IsNullOrWhiteSpace(item.Logo)) return null;
+            string url = item.Logo.Trim();
+            Image image;
+            lock (_artworkGate)
+            {
+                if (_artwork.TryGetValue(url, out image)) return image;
+                if (_artworkPending.Add(url)) LoadArtworkAsync(url);
+            }
+            return null;
+        }
+
+        private void LoadArtworkAsync(string url)
+        {
+            Task.Run(() =>
+            {
+                Image loaded = null;
+                try
+                {
+                    Uri uri;
+                    if (!Uri.TryCreate(url, UriKind.Absolute, out uri) ||
+                        (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)) return;
+                    HttpWebRequest request = (HttpWebRequest)WebRequest.Create(uri);
+                    request.Method = "GET";
+                    request.Timeout = 4500;
+                    request.ReadWriteTimeout = 4500;
+                    request.AllowAutoRedirect = true;
+                    request.UserAgent = "XenaTV-Windows/0.1";
+                    using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                    {
+                        if (response.StatusCode != HttpStatusCode.OK ||
+                            (response.ContentLength > 4 * 1024 * 1024)) return;
+                        using (Stream input = response.GetResponseStream())
+                        using (MemoryStream output = new MemoryStream())
+                        {
+                            byte[] buffer = new byte[8192];
+                            int total = 0;
+                            int read;
+                            while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                            {
+                                total += read;
+                                if (total > 4 * 1024 * 1024) return;
+                                output.Write(buffer, 0, read);
+                            }
+                            output.Position = 0;
+                            using (Image decoded = Image.FromStream(output))
+                                loaded = new Bitmap(decoded);
+                        }
+                    }
+                }
+                catch { }
+                finally
+                {
+                    lock (_artworkGate)
+                    {
+                        _artworkPending.Remove(url);
+                        if (loaded != null && !IsDisposed && _artwork.Count < 80) _artwork[url] = loaded;
+                        else if (loaded != null) loaded.Dispose();
+                    }
+                    if (!IsDisposed && IsHandleCreated)
+                    {
+                        try { BeginInvoke((Action)delegate { if (!IsDisposed) Invalidate(); }); }
+                        catch { }
+                    }
+                }
+            });
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                lock (_artworkGate)
+                {
+                    foreach (Image image in _artwork.Values) image.Dispose();
+                    _artwork.Clear();
+                    _artworkPending.Clear();
+                }
+            }
+            base.Dispose(disposing);
         }
 
         private static GraphicsPath Rounded(Rectangle bounds, int radius)
@@ -1997,8 +2115,7 @@ namespace XenaTV.Windows
                 _status.Text = "Classificação salva: " + item.Name + " → " + DisplayType(newType) + ".";
             }
             catch (Exception ex)
-            {
-                if (IsDisposed) return;
+            {                if (IsDisposed) return;
                 Source source = _state.Sources.FirstOrDefault(s => s.Id == item.SourceId);
                 string logPath = AppDiagnostics.Write("catalog-reclassify", ex, source, item);
                 string detail = AppDiagnostics.SafeSummary(ex, source, item);
