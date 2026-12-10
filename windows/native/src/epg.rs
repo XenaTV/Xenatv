@@ -1,4 +1,5 @@
 use chrono::{DateTime, NaiveDateTime};
+use flate2::read::MultiGzDecoder;
 use crate::logos::ip_publico;
 use quick_xml::{
     events::{BytesStart, Event},
@@ -151,6 +152,32 @@ pub fn interpretar_timestamp_xmltv(valor: &str) -> Option<i64> {
 
 /// Analisa XMLTV sem executar DTD ou entidades externas. Limita arquivo,
 /// campos, canais e programas para manter o consumo de memória previsível.
+/// Aceita XMLTV UTF-8 normal ou gzip. O limite é aplicado ao conteúdo
+/// comprimido e ao descomprimido para reduzir risco de gzip bomb.
+pub fn parsear_xmltv_bytes(bytes: &[u8]) -> Result<Guia, String> {
+    if bytes.len() as u64 > MAX_XMLTV_BYTES {
+        return Err("O arquivo XMLTV comprimido ultrapassa o limite de 128 MB.".into());
+    }
+
+    let xml = if bytes.starts_with(&[0x1f, 0x8b]) {
+        let mut decoder = MultiGzDecoder::new(bytes);
+        let mut descomprimido = Vec::new();
+        decoder.take(MAX_XMLTV_BYTES + 1)
+            .read_to_end(&mut descomprimido)
+            .map_err(|_| "Não foi possível descomprimir o XMLTV gzip.".to_string())?;
+        if descomprimido.len() as u64 > MAX_XMLTV_BYTES {
+            return Err("O XMLTV descomprimido ultrapassa o limite de 128 MB.".into());
+        }
+        descomprimido
+    } else {
+        bytes.to_vec()
+    };
+
+    let xml = String::from_utf8(xml)
+        .map_err(|_| "O XMLTV recebido não está codificado em UTF-8.".to_string())?;
+    parsear_xmltv(&xml)
+}
+
 pub fn parsear_xmltv(xml: &str) -> Result<Guia, String> {
     if xml.len() as u64 > MAX_XMLTV_BYTES {
         return Err("O arquivo XMLTV ultrapassa o limite de 128 MB.".into());
@@ -313,9 +340,7 @@ pub fn baixar_xmltv(endereco: &str) -> Result<Guia, String> {
     if bytes.len() as u64 > MAX_XMLTV_BYTES {
         return Err("O XMLTV ultrapassa o limite de 128 MB.".into());
     }
-    let xml = String::from_utf8(bytes)
-        .map_err(|_| "O XMLTV recebido não está codificado em UTF-8.".to_string())?;
-    parsear_xmltv(&xml)
+    parsear_xmltv_bytes(&bytes)
 }
 
 #[cfg(test)]
@@ -374,6 +399,20 @@ mod tests {
     fn rejeita_programas_sem_intervalo_valido_ou_titulo() {
         let xml = r#"<tv><programme start="20261210110000" stop="20261210100000" channel="x"><title>Inválido</title></programme></tv>"#;
         assert!(parsear_xmltv(xml).is_err());
+    }
+
+    #[test]
+    fn le_xmltv_em_gzip_com_limite_de_descompressao() {
+        use flate2::{write::GzEncoder, Compression};
+        use std::io::Write;
+
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(XML.as_bytes()).unwrap();
+        let comprimido = encoder.finish().unwrap();
+
+        let guia = parsear_xmltv_bytes(&comprimido).unwrap();
+        assert_eq!(guia.canais["globo.br"].nome, "Globo & Mirante");
+        assert!(parsear_xmltv_bytes(b"gzip invalido").is_err());
     }
 
     #[test]
