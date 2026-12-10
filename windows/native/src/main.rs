@@ -472,7 +472,7 @@ impl XenaTv {
                         if ui.add_enabled(!ocupado && preenchido, egui::Button::new("Conectar Xtream")).clicked() {
                             self.importar_xtream();
                         }
-                        ui.label("Credenciais não são salvas; são usadas apenas para baixar a lista.");
+                        ui.label("Credenciais não são salvas. Prefira HTTPS para proteger o acesso.");
                     });
                 });
                 ui.add_space(8.0);
