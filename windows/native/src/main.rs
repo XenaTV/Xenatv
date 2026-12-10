@@ -79,7 +79,7 @@ impl XenaTv {
         match std::fs::read_to_string(&path) {
             Ok(texto) => {
                 self.catalogo = catalogo::Catalogo::from_m3u(&texto);
-                self.arquivo_lista = Some(path.file_name().unwrap_or_default().to_string_lossy().to_string());
+                self.arquivo_lista = Some(path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| "lista".into()));
                 self.aba = "Ao Vivo".into();
                 self.pasta = "Todos os canais".into();
                 self.selecionado = None;
