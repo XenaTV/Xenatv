@@ -125,10 +125,15 @@ impl Catalogo {
         self.canais.iter().enumerate().filter_map(|(i, c)| {
             let grupo = if c.grupo.trim().is_empty() { "Outros" } else { &c.grupo };
             let categoria = categoria_padrao(grupo);
+            let texto_grupo = grupo.to_lowercase();
+            let pertence_a_filmes = texto_grupo.contains("filme") || texto_grupo.contains("cinema") || texto_grupo.contains("movie");
+            let pertence_a_series = texto_grupo.contains("série") || texto_grupo.contains("serie") || texto_grupo.contains("series");
             let pasta_ok = pasta == "Todos os canais"
                 || grupo == pasta
                 || categoria == Some(pasta)
-                || (pasta == "Filmes e Séries" && (categoria == Some("Filmes") || categoria == Some("Séries")));
+                || (pasta == "Filmes" && pertence_a_filmes)
+                || (pasta == "Séries" && pertence_a_series)
+                || (pasta == "Filmes e Séries" && (pertence_a_filmes || pertence_a_series));
             let busca_ok = termo.is_empty()
                 || c.nome.to_lowercase().contains(&termo)
                 || c.grupo.to_lowercase().contains(&termo);
@@ -340,6 +345,23 @@ mod tests {
         assert_eq!(catalogo.canais.len(), 1);
         assert_eq!(catalogo.canais[0].nome, "meu canal");
         assert_eq!(catalogo.canais[0].grupo, "Outros");
+    }
+
+    #[test]
+    fn extgrp_antes_de_extinf_tambem_e_preservado() {
+        let m3u = "#EXTM3U\\n#EXTGRP:Notícias locais\\n#EXTINF:-1 tvg-name=\\\"Canal de teste\\\"\\nhttps://video.invalid/teste\\n";
+        let catalogo = Catalogo::from_m3u(m3u);
+        assert_eq!(catalogo.canais.len(), 1);
+        assert_eq!(catalogo.canais[0].grupo, "Notícias locais");
+    }
+
+    #[test]
+    fn grupo_com_filmes_e_series_entra_nas_duas_pastas() {
+        let m3u = "#EXTM3U\\n#EXTINF:-1 group-title=\\\"Filmes e Séries\\\",Coleção\\nhttps://video.invalid/colecao\\n";
+        let catalogo = Catalogo::from_m3u(m3u);
+        assert_eq!(catalogo.filtrar("Filmes", "").len(), 1);
+        assert_eq!(catalogo.filtrar("Séries", "").len(), 1);
+        assert_eq!(catalogo.filtrar("Filmes e Séries", "").len(), 1);
     }
 
     #[test]
