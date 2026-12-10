@@ -169,6 +169,7 @@ impl Default for XenaTv {
             rolagem_pendente: false,
         };
         app.carregar_estado();
+        app.carregar_config_mpv();
         app
     }
 }
@@ -180,6 +181,41 @@ impl XenaTv {
             .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
         base.join("XenaTV").join("WindowsNative")
+    }
+
+    fn caminho_config_mpv() -> PathBuf {
+        Self::pasta_dados().join("mpv-path.txt")
+    }
+
+    fn carregar_config_mpv(&mut self) {
+        if let Ok(texto) = std::fs::read_to_string(Self::caminho_config_mpv()) {
+            let caminho = PathBuf::from(texto.trim());
+            if !texto.trim().is_empty() {
+                if let Err(erro) = self.player.configurar_executavel(caminho) {
+                    self.status = format!("Caminho salvo do mpv não está disponível: {erro}");
+                }
+            }
+        }
+    }
+
+    fn escolher_mpv(&mut self) {
+        if let Some(caminho) = rfd::FileDialog::new()
+            .add_filter("Executável mpv", &["exe"])
+            .pick_file()
+        {
+            match self.player.configurar_executavel(caminho.clone()) {
+                Ok(()) => {
+                    let destino = Self::caminho_config_mpv();
+                    let salvo = std::fs::create_dir_all(Self::pasta_dados())
+                        .and_then(|_| std::fs::write(&destino, caminho.to_string_lossy().as_bytes()));
+                    self.status = match salvo {
+                        Ok(()) => format!("mpv configurado: {}", caminho.display()),
+                        Err(erro) => format!("mpv configurado nesta sessão, mas não foi possível salvar o caminho: {erro}"),
+                    };
+                }
+                Err(erro) => self.status = erro,
+            }
+        }
     }
 
     fn carregar_estado(&mut self) {
@@ -809,7 +845,7 @@ impl XenaTv {
                         ui.heading(RichText::new("Configurações").size(30.0).color(Color32::WHITE));
                         ui.add_space(14.0);
                         ui.label(RichText::new("PLAYER DE VÍDEO").strong().color(Self::acento()));
-                        match mpv::MpvPlayer::caminho_executavel_detectado() {
+                        match self.player.caminho_executavel_detectado() {
                             Some(caminho) => {
                                 ui.label(RichText::new("mpv encontrado").strong().color(Color32::from_rgb(130, 220, 160)));
                                 ui.label(caminho.display().to_string());
@@ -819,8 +855,25 @@ impl XenaTv {
                                 ui.label("Instale uma compilação do mpv para Windows ou configure XENATV_MPV_PATH.");
                             }
                         }
+                        ui.horizontal(|ui| {
+                            if ui.button("Localizar mpv.exe").clicked() {
+                                self.escolher_mpv();
+                            }
+                            ui.label("O caminho selecionado fica salvo neste computador.");
+                        });
                         ui.add_space(12.0);
-                        ui.label(format!("Volume padrão atual: {}%", self.volume.round() as u8));
+                        let volume_alterado = ui.add(
+                            egui::Slider::new(&mut self.volume, 0.0..=100.0).text("Volume padrão")
+                        ).changed();
+                        if volume_alterado {
+                            if self.player.esta_ativo() {
+                                if let Err(erro) = self.player.volume(self.volume.round().clamp(0.0, 100.0) as u8) {
+                                    self.status = format!("Volume ajustado para a próxima reprodução: {erro}");
+                                }
+                            } else {
+                                self.status = "Volume padrão atualizado; será aplicado na próxima reprodução.".into();
+                            }
+                        }
                         ui.label(format!("Itens no catálogo: {}", self.catalogo.canais.len()));
                         ui.label("Favoritos e histórico são protegidos com DPAPI do Windows.");
                         ui.add_space(14.0);
