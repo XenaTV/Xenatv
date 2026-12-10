@@ -4987,7 +4987,10 @@ namespace XenaTV.Windows
                 Check(MainForm.SelectFeaturedItem(new[] { featureMovie, featureEpisode, featureSeries }, featureMovie, featureProgress) == featureMovie,
                     "destaque da Home prioriza o título que está em reprodução", ref failures);
                 AppState testState = new AppState();
-                testState.Sources.Add(new Source { Id = "fake", Name = "Fonte fictícia", Secret = "senha-falsa" });
+                testState.Sources.Add(new Source {
+                    Id = "fake", Name = "Fonte fictícia", Secret = "senha-falsa",
+                    EpgAddress = "https://example.test/xmltv.php"
+                });
                 testState.Items.AddRange(items);
                 testState.FavoriteItemKeys.Add("fake|favorite|fixture");
                 testState.RecentItemKeys.Add("fake|recent|fixture");
@@ -5014,6 +5017,8 @@ namespace XenaTV.Windows
                 byte[] restored = ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser);
                 AppState value = new JavaScriptSerializer().Deserialize<AppState>(Encoding.UTF8.GetString(restored));
                 Check(value.Sources.Count == 1 && value.Sources[0].Secret == "senha-falsa", "DPAPI CurrentUser round-trip sintético", ref failures);
+                Check(value.Sources[0].EpgAddress == "https://example.test/xmltv.php",
+                    "configuração XMLTV da fonte persiste no armazenamento local", ref failures);
                 Check(value.FavoriteItemKeys.Contains("fake|favorite|fixture") &&
                     value.RecentItemKeys.Contains("fake|recent|fixture"),
                     "DPAPI legado conserva preferências do guia inteligente", ref failures);
