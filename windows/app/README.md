@@ -34,6 +34,7 @@ O comando usa somente o compilador C# do .NET Framework presente no Windows. Ant
 - Clique com o botão direito em um cartão para reclassificar manualmente como TV ao vivo, filme ou episódio/série; a classificação é persistida sem alterar URL, fonte ou cabeçalhos.
 - Duplo clique ou Enter reproduz item selecionável no player LibVLC integrado.
 - Player com barra de posição, tempo decorrido/total, busca por arraste, avanço/retrocesso de 10 segundos com as setas quando o foco não está em um campo de texto, e controle de volume nativo do LibVLC.
+- A tela cheia mantém a mesma superfície de vídeo e oferece uma barra sobreposta com pausa/retomada, −10 s, +10 s, busca temporal, tempo e volume.
 - A retomada de filmes e episódios preserva o ponto salvo enquanto o LibVLC ainda não confirma que a busca temporal foi aplicada; se uma fonte não aceitar seek, o checkpoint anterior não é imediatamente sobrescrito.
 - Cartões de catálogo usam transição suave de hover; capas têm cache limitado e falhas de imagem entram em intervalo de espera antes de nova tentativa.
 - Guia Inteligente com categorias, favoritos e recentes persistidos, busca e logos carregados em segundo plano.
