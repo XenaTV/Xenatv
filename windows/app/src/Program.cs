@@ -2480,6 +2480,7 @@ namespace XenaTV.Windows
         private readonly Panel _video = new Panel();
         private TableLayoutPanel _playerLayout;
         private TableLayoutPanel _contentLayout;
+        private TableLayoutPanel _rootLayout;
         private Panel _heroPanel;
         private TableLayoutPanel _homeHost;
         private Panel _homeHeroPanel;
@@ -2493,8 +2494,13 @@ namespace XenaTV.Windows
         private CatalogCardGrid _homeRecommendations = new CatalogCardGrid(170, 320, 215, 14);
         private CatalogItem _homeFeaturedItem;
         private Image _homeBannerImage;
-        private TableLayoutPanel _guideHost;
-        private TableLayoutPanel _guidePreviewLayout;
+        private Panel _guideHost;
+        private Panel _guideOverlayPanel;
+        private Button _guideExitButton;
+        private bool _liveImmersiveMode;
+        private FormBorderStyle _savedFormBorderStyle;
+        private FormWindowState _savedWindowState;
+        private Rectangle _savedWindowBounds;
         private FlowLayoutPanel _guideCategoryList;
         private ListView _guideChannels;
         private Label _guidePreviewTitle;
@@ -2605,7 +2611,8 @@ namespace XenaTV.Windows
 
         private void BuildLayout()
         {
-            TableLayoutPanel root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = BackColor };
+            _rootLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = BackColor };
+            TableLayoutPanel root = _rootLayout;
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Controls.Add(root);
