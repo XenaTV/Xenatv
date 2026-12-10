@@ -3,7 +3,7 @@
 mod catalogo;
 
 use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Stroke, Vec2};
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf};
 
 struct XenaTv {
     catalogo: catalogo::Catalogo,
@@ -11,27 +11,140 @@ struct XenaTv {
     busca: String,
     aba: String,
     tela_cheia: bool,
+    lista_visivel: bool,
+    favoritos: HashSet<String>,
+    recentes: Vec<String>,
+    selecionado: Option<usize>,
+    status: String,
+    arquivo_lista: Option<String>,
 }
 
 impl Default for XenaTv {
     fn default() -> Self {
-        let catalogo = catalogo::Catalogo::default();
-        Self { catalogo, pasta: "Todos os canais".into(), busca: String::new(), aba: "Início".into(), tela_cheia: true }
+        let mut app = Self {
+            catalogo: catalogo::Catalogo::default(),
+            pasta: "Todos os canais".into(),
+            busca: String::new(),
+            aba: "Início".into(),
+            tela_cheia: true,
+            lista_visivel: true,
+            favoritos: HashSet::new(),
+            recentes: Vec::new(),
+            selecionado: None,
+            status: "Importe uma lista M3U/M3U8 para começar.".into(),
+            arquivo_lista: None,
+        };
+        app.carregar_estado();
+        app
     }
 }
 
 impl XenaTv {
-    fn abrir_lista_de_teste_local(&mut self) {
-        let caminho = std::env::args().nth(1).map(PathBuf::from);
-        if let Some(path) = caminho {
-            if let Ok(texto) = std::fs::read_to_string(path) {
-                self.catalogo = catalogo::Catalogo::from_m3u(&texto);
-            }
+    fn pasta_dados() -> PathBuf {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        base.join("XenaTV").join("WindowsNative")
+    }
+
+    fn carregar_estado(&mut self) {
+        let pasta = Self::pasta_dados();
+        if let Ok(texto) = std::fs::read_to_string(pasta.join("favorites.txt")) {
+            self.favoritos = texto.lines().filter(|s| !s.trim().is_empty()).map(str::to_string).collect();
         }
+        if let Ok(texto) = std::fs::read_to_string(pasta.join("recent.txt")) {
+            self.recentes = texto.lines().filter(|s| !s.trim().is_empty()).map(str::to_string).take(40).collect();
+        }
+    }
+
+    fn salvar_estado(&self) {
+        let pasta = Self::pasta_dados();
+        if std::fs::create_dir_all(&pasta).is_err() {
+            return;
+        }
+        let mut favoritos: Vec<_> = self.favoritos.iter().cloned().collect();
+        favoritos.sort();
+        let _ = std::fs::write(pasta.join("favorites.txt"), favoritos.join("\n"));
+        let _ = std::fs::write(pasta.join("recent.txt"), self.recentes.join("\n"));
+    }
+
+    fn abrir_lista_de_teste_local(&mut self) {
+        if let Some(path) = std::env::args().nth(1).map(PathBuf::from) {
+            self.importar_arquivo(path);
+        }
+    }
+
+    fn importar_arquivo(&mut self, path: PathBuf) {
+        match std::fs::read_to_string(&path) {
+            Ok(texto) => {
+                self.catalogo = catalogo::Catalogo::from_m3u(&texto);
+                self.arquivo_lista = Some(path.file_name().unwrap_or_default().to_string_lossy().to_string());
+                self.aba = "Ao Vivo".into();
+                self.pasta = "Todos os canais".into();
+                self.selecionado = None;
+                self.status = format!("Lista importada: {} canais · {} pastas.", self.catalogo.canais.len(), self.catalogo.pastas().len());
+            }
+            Err(erro) => self.status = format!("Não foi possível abrir a lista: {erro}"),
+        }
+    }
+
+    fn escolher_lista(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Listas M3U", &["m3u", "m3u8"])
+            .pick_file()
+        {
+            self.importar_arquivo(path);
+        }
+    }
+
+    fn registrar_recente(&mut self, indice: usize) {
+        if let Some(canal) = self.catalogo.canais.get(indice) {
+            let url = canal.url.clone();
+            self.recentes.retain(|item| item != &url);
+            self.recentes.insert(0, url);
+            self.recentes.truncate(40);
+            self.selecionado = Some(indice);
+            self.salvar_estado();
+            self.status = format!("Canal selecionado: {}. O mecanismo de reprodução ainda está sendo integrado.", canal.nome);
+        }
+    }
+
+    fn alternar_favorito(&mut self, url: &str) {
+        if !self.favoritos.remove(url) {
+            self.favoritos.insert(url.to_string());
+        }
+        self.salvar_estado();
+    }
+
+    fn indices_visiveis(&self) -> Vec<usize> {
+        let busca = self.busca.trim().to_lowercase();
+        let base: Vec<usize> = match self.aba.as_str() {
+            "Favoritos" => self.catalogo.canais.iter().enumerate()
+                .filter_map(|(i, c)| self.favoritos.contains(&c.url).then_some(i)).collect(),
+            "Recentes" => self.recentes.iter().filter_map(|url|
+                self.catalogo.canais.iter().position(|c| &c.url == url)).collect(),
+            "Filmes e Séries" => self.catalogo.filtrar("Filmes e Séries", ""),
+            _ => self.catalogo.filtrar(&self.pasta, ""),
+        };
+        base.into_iter().filter(|&i| {
+            let c = &self.catalogo.canais[i];
+            busca.is_empty() || c.nome.to_lowercase().contains(&busca) || c.grupo.to_lowercase().contains(&busca)
+        }).collect()
     }
 
     fn cor_vidro() -> Color32 { Color32::from_rgba_unmultiplied(11, 12, 24, 218) }
     fn acento() -> Color32 { Color32::from_rgb(166, 113, 255) }
+
+    fn selecionar_aba(&mut self, item: &str) {
+        self.aba = item.to_string();
+        match item {
+            "Ao Vivo" => self.pasta = "Todos os canais".into(),
+            "Filmes e Séries" => self.pasta = "Filmes e Séries".into(),
+            "Buscar" => self.lista_visivel = true,
+            _ => {}
+        }
+    }
 
     fn topo(&mut self, ui: &mut egui::Ui) {
         egui::Frame::new()
@@ -46,10 +159,10 @@ impl XenaTv {
                     for item in ["Buscar", "Início", "Ao Vivo", "Eventos", "Filmes e Séries", "Favoritos", "Jogos"] {
                         let selected = self.aba == item;
                         let response = ui.selectable_label(selected, RichText::new(item).size(14.0).color(if selected { Color32::WHITE } else { Color32::from_rgb(210,207,225) }));
-                        if response.clicked() { self.aba = item.to_string(); }
+                        if response.clicked() { self.selecionar_aba(item); }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("⚙ Configurações").clicked() { self.aba = "Configurações".into(); }
+                        if ui.button("⚙ Configurações").clicked() { self.selecionar_aba("Configurações"); }
                     });
                 });
             });
@@ -63,57 +176,120 @@ impl XenaTv {
             .inner_margin(14)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.heading(RichText::new("Canais").color(Color32::WHITE));
+                    let titulo = match self.aba.as_str() {
+                        "Favoritos" => "Seus favoritos",
+                        "Recentes" => "Assistidos recentemente",
+                        "Filmes e Séries" => "Filmes e Séries",
+                        _ => "Canais ao vivo",
+                    };
+                    ui.heading(RichText::new(titulo).color(Color32::WHITE));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("＋ Importar lista").clicked() { self.escolher_lista(); }
                         ui.label(RichText::new(format!("{} canais", self.catalogo.canais.len())).color(Color32::from_rgb(190,177,220)));
                     });
                 });
                 ui.add_space(6.0);
                 ui.add(egui::TextEdit::singleline(&mut self.busca).hint_text("⌕ Buscar canal em todas as pastas").desired_width(f32::INFINITY));
                 ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    for nome in ["Todos os canais", "Recentes", "Favoritos"] {
-                        if ui.selectable_label(self.pasta == nome, nome).clicked() { self.pasta = nome.into(); }
-                    }
-                });
-                ui.separator();
-                ui.label(RichText::new("PASTAS").strong().color(Self::acento()));
-                let pastas = self.catalogo.pastas();
-                egui::ScrollArea::horizontal().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        for (nome, total) in &pastas {
-                            let label = format!("▰ {} ({})", nome, total);
-                            if ui.selectable_label(self.pasta == *nome, label).clicked() { self.pasta = nome.clone(); }
+
+                if self.aba == "Ao Vivo" || self.aba == "Buscar" {
+                    ui.horizontal_wrapped(|ui| {
+                        for nome in ["Todos os canais", "Recentes", "Favoritos"] {
+                            if ui.selectable_label(self.pasta == nome, nome).clicked() {
+                                if nome == "Recentes" { self.selecionar_aba("Recentes"); }
+                                else if nome == "Favoritos" { self.selecionar_aba("Favoritos"); }
+                                else { self.pasta = nome.into(); }
+                            }
                         }
                     });
-                });
-                ui.separator();
-                let encontrados = self.catalogo.filtrar(&self.pasta, &self.busca);
+                    ui.separator();
+                    ui.label(RichText::new("PASTAS ORIGINAIS E CATEGORIAS").strong().color(Self::acento()));
+                    let pastas = self.catalogo.pastas();
+                    egui::ScrollArea::horizontal().show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            for (nome, total) in &pastas {
+                                let label = format!("▰ {} ({})", nome, total);
+                                if ui.selectable_label(self.pasta == *nome, label).clicked() { self.pasta = nome.clone(); }
+                            }
+                        });
+                    });
+                    ui.separator();
+                }
+
+                let encontrados = self.indices_visiveis();
                 if encontrados.is_empty() {
                     ui.add_space(24.0);
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new(if self.catalogo.canais.is_empty() { "Importe uma lista M3U para carregar todos os canais." } else { "Nenhum canal nesta pasta ou pesquisa." }).color(Color32::from_rgb(185,181,202)));
+                        let mensagem = if self.catalogo.canais.is_empty() {
+                            "Importe uma lista M3U/M3U8 para carregar seus canais."
+                        } else if self.aba == "Favoritos" {
+                            "Você ainda não marcou canais como favoritos."
+                        } else if self.aba == "Recentes" {
+                            "Os canais selecionados aparecerão aqui."
+                        } else {
+                            "Nenhum item nesta pasta ou pesquisa."
+                        };
+                        ui.label(RichText::new(mensagem).color(Color32::from_rgb(185,181,202)));
+                        if ui.button("Importar lista M3U").clicked() { self.escolher_lista(); }
                     });
                 } else {
                     egui::ScrollArea::vertical().auto_shrink([false,false]).show_rows(ui, 64.0, encontrados.len(), |ui, range| {
-                        for idx in range {
-                            let canal = &self.catalogo.canais[encontrados[idx]];
-                            egui::Frame::new().fill(Color32::from_rgba_unmultiplied(255,255,255,8)).corner_radius(10).inner_margin(8).show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(format!("{:>3}", encontrados[idx]+1)).color(Self::acento()).monospace());
-                                    ui.label(RichText::new("▣").color(Self::acento()));
-                                    ui.vertical(|ui| {
-                                        ui.label(RichText::new(&canal.nome).strong().color(Color32::WHITE));
-                                        ui.label(RichText::new(&canal.grupo).size(11.0).color(Color32::from_rgb(174,169,190)));
+                        for pos in range {
+                            let indice = encontrados[pos];
+                            let canal = &self.catalogo.canais[indice];
+                            let nome = canal.nome.clone();
+                            let grupo = canal.grupo.clone();
+                            let url = canal.url.clone();
+                            let favorito = self.favoritos.contains(&url);
+                            let selecionado = self.selecionado == Some(indice);
+
+                            egui::Frame::new()
+                                .fill(if selecionado { Color32::from_rgba_unmultiplied(130,85,220,48) } else { Color32::from_rgba_unmultiplied(255,255,255,8) })
+                                .stroke(Stroke::new(if selecionado { 1.0 } else { 0.0 }, Self::acento()))
+                                .corner_radius(10)
+                                .inner_margin(8)
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(format!("{:>3}", indice+1)).color(Self::acento()).monospace());
+                                        if ui.selectable_label(selecionado, RichText::new(format!("▣  {nome}")).strong().color(Color32::WHITE)).clicked() {
+                                            self.registrar_recente(indice);
+                                        }
+                                        ui.label(RichText::new(grupo).size(11.0).color(Color32::from_rgb(174,169,190)));
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            if ui.button(if favorito { "★" } else { "☆" }).clicked() {
+                                                self.alternar_favorito(&url);
+                                            }
+                                        });
                                     });
                                 });
-                            });
                         }
                     });
                 }
                 ui.add_space(4.0);
-                ui.label(RichText::new("Enter assiste · S favorita · G guia · L esconde a lista").size(11.0).color(Color32::from_rgb(174,169,190)));
+                ui.label(RichText::new(&self.status).size(11.0).color(Color32::from_rgb(174,169,190)));
             });
+    }
+
+    fn tela_informativa(&mut self, ui: &mut egui::Ui) {
+        let (titulo, descricao) = match self.aba.as_str() {
+            "Eventos" => ("Eventos", "A área de eventos será ligada às fontes de programação disponíveis."),
+            "Jogos" => ("Jogos", "A área de jogos será conectada aos dados esportivos e à programação."),
+            "Configurações" => ("Configurações", "Configurações do player, aparência, fontes e dispositivos."),
+            _ => ("XenaTV", "Sua televisão, do seu jeito."),
+        };
+        egui::Frame::new().fill(Self::cor_vidro()).corner_radius(22).inner_margin(28).show(ui, |ui| {
+            ui.heading(RichText::new(titulo).size(30.0).color(Color32::WHITE));
+            ui.add_space(8.0);
+            ui.label(RichText::new(descricao).color(Color32::from_rgb(190,184,210)));
+            ui.add_space(18.0);
+            if self.catalogo.canais.is_empty() && ui.button("＋ Importar lista M3U/M3U8").clicked() {
+                self.escolher_lista();
+            }
+            if let Some(nome) = &self.arquivo_lista {
+                ui.label(format!("Lista carregada: {nome}"));
+                ui.label(format!("{} canais disponíveis", self.catalogo.canais.len()));
+            }
+        });
     }
 }
 
@@ -121,9 +297,28 @@ impl eframe::App for XenaTv {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         ctx.set_visuals(egui::Visuals::dark());
-        if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
+
+        let (f11, tecla_lista, tecla_favorito, tecla_guia, enter) = ctx.input(|i| (
+            i.key_pressed(egui::Key::F11),
+            i.key_pressed(egui::Key::L),
+            i.key_pressed(egui::Key::S),
+            i.key_pressed(egui::Key::G),
+            i.key_pressed(egui::Key::Enter),
+        ));
+        if f11 {
             self.tela_cheia = !self.tela_cheia;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.tela_cheia));
+        }
+        if tecla_lista || tecla_guia { self.lista_visivel = !self.lista_visivel; }
+        if enter {
+            if let Some(indice) = self.selecionado { self.registrar_recente(indice); }
+        }
+        if tecla_favorito {
+            if let Some(indice) = self.selecionado {
+                if let Some(url) = self.catalogo.canais.get(indice).map(|c| c.url.clone()) {
+                    self.alternar_favorito(&url);
+                }
+            }
         }
 
         egui::CentralPanel::default()
@@ -132,30 +327,37 @@ impl eframe::App for XenaTv {
                 let area = ui.max_rect();
                 ui.painter().rect_filled(area, 0.0, Color32::from_rgb(4, 5, 10));
 
-                // O vídeo real será conectado ao backend mpv nesta fundação; não mostramos conteúdo fictício.
                 let topo_rect = egui::Rect::from_min_size(
                     area.min + Vec2::new(18.0, 14.0),
                     Vec2::new((area.width() - 36.0).max(100.0), 56.0),
                 );
                 ui.scope_builder(
-                    egui::UiBuilder::new()
-                        .id_salt("xenatv_top_navigation")
-                        .max_rect(topo_rect)
+                    egui::UiBuilder::new().id_salt("xenatv_top_navigation").max_rect(topo_rect)
                         .layout(Layout::top_down(Align::Min)),
                     |ui| self.topo(ui),
                 );
 
-                let painel_rect = egui::Rect::from_min_size(
-                    area.min + Vec2::new(18.0, 82.0),
-                    Vec2::new(440.0, (area.height() - 100.0).max(220.0)),
-                );
-                ui.scope_builder(
-                    egui::UiBuilder::new()
-                        .id_salt("xenatv_channel_overlay")
-                        .max_rect(painel_rect)
-                        .layout(Layout::top_down(Align::Min)),
-                    |ui| self.painel_canais(ui),
-                );
+                if self.lista_visivel && ["Ao Vivo", "Buscar", "Favoritos", "Recentes", "Filmes e Séries"].contains(&self.aba.as_str()) {
+                    let painel_rect = egui::Rect::from_min_size(
+                        area.min + Vec2::new(18.0, 82.0),
+                        Vec2::new(460.0, (area.height() - 100.0).max(220.0)),
+                    );
+                    ui.scope_builder(
+                        egui::UiBuilder::new().id_salt("xenatv_channel_overlay").max_rect(painel_rect)
+                            .layout(Layout::top_down(Align::Min)),
+                        |ui| self.painel_canais(ui),
+                    );
+                } else if !["Ao Vivo", "Buscar", "Favoritos", "Recentes", "Filmes e Séries"].contains(&self.aba.as_str()) {
+                    let painel_rect = egui::Rect::from_min_size(
+                        area.min + Vec2::new(28.0, 100.0),
+                        Vec2::new(520.0, 250.0),
+                    );
+                    ui.scope_builder(
+                        egui::UiBuilder::new().id_salt("xenatv_info_panel").max_rect(painel_rect)
+                            .layout(Layout::top_down(Align::Min)),
+                        |ui| self.tela_informativa(ui),
+                    );
+                }
             });
     }
 }
