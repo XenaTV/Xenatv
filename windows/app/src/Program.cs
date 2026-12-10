@@ -2256,9 +2256,9 @@ namespace XenaTV.Windows
                         }
                     }
                     if (slotAcquired) _artworkSlots.Release();
-                    if (!IsDisposed && IsHandleCreated)
+                    if (!_artworkDisposed && !IsDisposed && IsHandleCreated)
                     {
-                        try { BeginInvoke((Action)delegate { if (!IsDisposed) Invalidate(); }); }
+                        try { BeginInvoke((Action)delegate { if (!_artworkDisposed && !IsDisposed) Invalidate(); }); }
                         catch { }
                     }
                 }
