@@ -2310,6 +2310,8 @@ namespace XenaTV.Windows
         private CatalogItem _playingItem;
         private readonly Dictionary<string, PlaybackProgressEntry> _playbackProgress = PlaybackProgressStore.Load();
         private string _pendingResumeRestoreKey;
+        private int _resumeRestoreAttempts;
+        private string _resumeRestoreFailedKey;
         private string _lastProgressSavedKey;
         private long _lastProgressSaveUtcTicks;
         private long _lastResumeUiRefreshUtcTicks;
@@ -2487,8 +2489,12 @@ namespace XenaTV.Windows
             _playPauseButton.Width = 112;
             _playPauseButton.Click += delegate { LibVlcPlayer.Pause(); };
             Button stop = StyledButton("PARAR", false); stop.Width = 82; stop.Click += delegate {
+                UpdatePlaybackProgress();
+                PersistPlaybackProgress(true);
                 LibVlcPlayer.Stop();
                 _playingItem = null;
+                _pendingResumeRestoreKey = null;
+                _resumeRestoreFailedKey = null;
                 RefreshHomeDashboard();
                 _playerErrorReported = false;
                 _playerStatus.Text = "Reprodução parada";
@@ -3847,9 +3853,16 @@ namespace XenaTV.Windows
             if (String.IsNullOrWhiteSpace(item.Url)) return;
             try
             {
+                if (_playingItem != null)
+                {
+                    UpdatePlaybackProgress();
+                    PersistPlaybackProgress(true);
+                }
                 LibVlcPlayer.Play(item, _video.Handle);
                 _playingItem = item;
                 _pendingResumeRestoreKey = ChannelGuideRules.Key(item);
+                _resumeRestoreAttempts = 0;
+                _resumeRestoreFailedKey = null;
                 if (item.Type == "Movie" || item.Type == "Episode")
                 {
                     ChannelGuideRules.RememberRecent(_state, item);
@@ -3878,23 +3891,48 @@ namespace XenaTV.Windows
             }
         }
 
+        internal static bool NeedsResumeRestore(long currentPositionMs, long savedPositionMs)
+        {
+            return savedPositionMs > 15000 && currentPositionMs >= 0 && currentPositionMs + 3000 < savedPositionMs;
+        }
+
         private void UpdatePlaybackProgress()
         {
             if (_playingItem == null || (_playingItem.Type != "Movie" && _playingItem.Type != "Episode")) return;
             int state = LibVlcPlayer.State();
             if (state != 3 && state != 4) return;
             string key = ChannelGuideRules.Key(_playingItem);
+            long position = LibVlcPlayer.TimeMs();
+            long duration = LibVlcPlayer.LengthMs();
+
             if (!String.IsNullOrWhiteSpace(_pendingResumeRestoreKey) &&
                 String.Equals(_pendingResumeRestoreKey, key, StringComparison.Ordinal) && state == 3)
             {
+                if (duration <= 0) return;
                 PlaybackProgressEntry saved;
                 if (_playbackProgress.TryGetValue(key, out saved) && saved.PositionMs > 15000 &&
-                    saved.DurationMs > 0 && saved.PositionMs < saved.DurationMs - 30000)
-                    LibVlcPlayer.SetTimeMs(saved.PositionMs);
+                    saved.DurationMs > 0 && saved.PositionMs < saved.DurationMs - 30000 &&
+                    NeedsResumeRestore(position, saved.PositionMs))
+                {
+                    if (_resumeRestoreAttempts < 8)
+                    {
+                        _resumeRestoreAttempts++;
+                        LibVlcPlayer.SetTimeMs(saved.PositionMs);
+                        return;
+                    }
+                    // Some network streams report Playing but do not support seeking.
+                    // Preserve the previous checkpoint until the viewer has watched 15 seconds.
+                    _resumeRestoreFailedKey = key;
+                }
                 _pendingResumeRestoreKey = null;
+                _resumeRestoreAttempts = 0;
             }
-            long position = LibVlcPlayer.TimeMs();
-            long duration = LibVlcPlayer.LengthMs();
+
+            if (String.Equals(_resumeRestoreFailedKey, key, StringComparison.Ordinal))
+            {
+                if (position < 15000) return;
+                _resumeRestoreFailedKey = null;
+            }
             if (position < 0 || duration <= 0 || position >= duration) return;
             PlaybackProgressEntry entry;
             if (!_playbackProgress.TryGetValue(key, out entry))
@@ -4478,6 +4516,11 @@ namespace XenaTV.Windows
                     "barra de reprodução converte escala para tempo e limita valores", ref failures);
                 Check(MainForm.SeekTimeForValue(500, 0) == 0 && MainForm.TimeToSeekValue(100, 0) == 0,
                     "barra de reprodução trata duração desconhecida sem divisão por zero", ref failures);
+                Check(MainForm.NeedsResumeRestore(0, 60000) &&
+                    MainForm.NeedsResumeRestore(10000, 60000) &&
+                    !MainForm.NeedsResumeRestore(58000, 60000) &&
+                    !MainForm.NeedsResumeRestore(20000, 12000),
+                    "retomada distingue checkpoint distante de posição já restaurada", ref failures);
                 AppState testState = new AppState();
                 testState.Sources.Add(new Source { Id = "fake", Name = "Fonte fictícia", Secret = "senha-falsa" });
                 testState.Items.AddRange(items);
