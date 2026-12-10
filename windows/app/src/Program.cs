@@ -1644,7 +1644,12 @@ namespace XenaTV.Windows
         public IList<CatalogItem> Items
         {
             get { return _items; }
-            set { _items = value ?? new List<CatalogItem>(); _selectedIndex = -1; _hoverIndex = -1; UpdateScrollExtent(); Invalidate(); }
+            set {
+                _items = value ?? new List<CatalogItem>();
+                _selectedIndex = -1; _hoverIndex = -1; _hoverPreviousIndex = -1; _hoverProgress = 0F;
+                _hoverTimer.Stop();
+                UpdateScrollExtent(); Invalidate();
+            }
         }
 
         public CatalogCardGrid() : this(236, 358, 258, 18) { }
