@@ -722,3 +722,29 @@ fn main() -> eframe::Result<()> {
     };
     eframe::run_native("XenaTV", options, Box::new(|_cc| Ok(Box::new(app))))
 }
+
+#[cfg(all(test, windows))]
+mod dpapi_tests {
+    use super::*;
+
+    #[test]
+    fn dados_locais_sao_protegidos_e_recuperados_pelo_usuario_atual() {
+        let caminho = std::env::temp_dir().join(format!(
+            "xenatv-dpapi-test-{}.dat",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&caminho);
+        let conteudo = "https://servidor.invalid/live/usuario/senha/stream";
+
+        gravar_estado_protegido(&caminho, conteudo).expect("DPAPI deve proteger o estado");
+        let bytes = std::fs::read(&caminho).expect("arquivo protegido deve existir");
+        assert!(bytes.starts_with(ESTADO_MAGIC));
+
+        let (restaurado, erro) = ler_estado_protegido(&caminho);
+        assert!(!erro);
+        assert_eq!(restaurado.as_deref(), Some(conteudo));
+
+        let _ = std::fs::remove_file(caminho);
+    }
+}
+
