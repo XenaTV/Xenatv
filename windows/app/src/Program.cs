@@ -2339,6 +2339,7 @@ namespace XenaTV.Windows
                 CloseFullScreen(false);
                 _closing = true;
                 _filterTimer.Stop(); _playerTimer.Stop();
+                PersistPlaybackProgress(true);
                 _catalogRefreshVersion++;
                 CancelCatalogFilter();
                 if (_importCancellation != null) _importCancellation.Cancel();
@@ -2696,7 +2697,7 @@ namespace XenaTV.Windows
         {
             if (milliseconds < 0) milliseconds = 0;
             TimeSpan value = TimeSpan.FromMilliseconds(milliseconds);
-            return value.TotalHours >= 1 ? value.ToString(@"h\\:mm\\:ss") : value.ToString(@"m\\:ss");
+            return value.TotalHours >= 1 ? value.ToString(@"h\:mm\:ss") : value.ToString(@"m\:ss");
         }
 
         private void DrawHomeConstellations(Graphics graphics, Rectangle bounds)
@@ -3579,6 +3580,15 @@ namespace XenaTV.Windows
                 LibVlcPlayer.Play(item, _video.Handle);
                 _playingItem = item;
                 _pendingResumeRestoreKey = ChannelGuideRules.Key(item);
+                if (item.Type == "Movie" || item.Type == "Episode")
+                {
+                    ChannelGuideRules.RememberRecent(_state, item);
+                    AppState recentSnapshot = new AppState {
+                        Sources = _state.Sources.ToList(), Items = _state.Items.ToList(),
+                        FavoriteItemKeys = _state.FavoriteItemKeys.ToList(), RecentItemKeys = _state.RecentItemKeys.ToList()
+                    };
+                    Task.Run(() => AppStore.Save(recentSnapshot));
+                }
                 RefreshHomeDashboard();
                 _playerErrorReported = false;
                 _playerPauseReset();
@@ -3627,10 +3637,7 @@ namespace XenaTV.Windows
             entry.UpdatedUtcTicks = DateTime.UtcNow.Ticks;
             long now = DateTime.UtcNow.Ticks;
             if (now - _lastProgressSaveUtcTicks >= TimeSpan.FromSeconds(12).Ticks)
-            {
-                _lastProgressSaveUtcTicks = now;
                 PersistPlaybackProgress(false);
-            }
             if (now - _lastResumeUiRefreshUtcTicks >= TimeSpan.FromSeconds(5).Ticks)
             {
                 _lastResumeUiRefreshUtcTicks = now;
