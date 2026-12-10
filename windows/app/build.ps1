@@ -34,7 +34,8 @@ $references = @(
     "/reference:$framework\System.Drawing.dll",
     "/reference:$framework\System.Core.dll",
     "/reference:$framework\System.Web.Extensions.dll",
-    "/reference:$framework\System.Security.dll"
+    "/reference:$framework\System.Security.dll",
+    "/reference:$framework\System.Xml.dll"
 )
 
 & $compiler /nologo /target:winexe /platform:x64 /optimize+ "/out:$exe" "/win32manifest:$(Join-Path $appRoot 'app.manifest')" $references $source
