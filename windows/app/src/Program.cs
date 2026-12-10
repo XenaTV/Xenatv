@@ -2475,6 +2475,8 @@ namespace XenaTV.Windows
         private ImageList _guideImages;
         private readonly HashSet<string> _guideLogoPending = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _guideLogoLoaded = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Queue<string> _guideLogoOrder = new Queue<string>();
+        private const int MaxGuideLogoEntries = 256;
         private readonly SemaphoreSlim _guideLogoSlots = new SemaphoreSlim(2, 2);
         private readonly Timer _epgUiTimer = new Timer();
         private CancellationTokenSource _epgLoadCancellation;
@@ -2771,6 +2773,9 @@ namespace XenaTV.Windows
                 if (_importCancellation != null) _importCancellation.Cancel();
                 CancelEpisodeLoad();
                 if (_guideImages != null) _guideImages.Dispose();
+                _guideLogoPending.Clear();
+                _guideLogoLoaded.Clear();
+                _guideLogoOrder.Clear();
                 if (_homeBannerImage != null) _homeBannerImage.Dispose();
                 LibVlcPlayer.Dispose();
             };
@@ -3626,10 +3631,20 @@ namespace XenaTV.Windows
 
         private string GuideImageKey(CatalogItem item)
         {
-            string source = String.IsNullOrWhiteSpace(item == null ? null : item.Logo)
-                ? ChannelGuideRules.Key(item) : item.Logo.Trim();
+            string logo = (item == null ? "" : item.Logo ?? "").Trim();
+            if (logo.Length == 0)
+            {
+                string initial = String.IsNullOrWhiteSpace(item == null ? null : item.Name)
+                    ? "?" : item.Name.Trim().Substring(0, 1).ToUpperInvariant();
+                return "placeholder-" + initial;
+            }
+            return GuideImageKeyForUrl(logo);
+        }
+
+        private static string GuideImageKeyForUrl(string url)
+        {
             using (SHA256 sha = SHA256.Create())
-                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(source))).Replace("-", "").Substring(0, 24);
+                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(url ?? ""))).Replace("-", "").Substring(0, 24);
         }
 
         private Image CreateGuidePlaceholder(string name)
@@ -3714,10 +3729,21 @@ namespace XenaTV.Windows
                                 _guideLogoPending.Remove(url);
                                 if (thumbnail != null && _guideImages != null && !_closing)
                                 {
+                                    while (_guideLogoLoaded.Count >= MaxGuideLogoEntries && _guideLogoOrder.Count > 0)
+                                    {
+                                        string oldestUrl = _guideLogoOrder.Dequeue();
+                                        if (_guideLogoLoaded.Remove(oldestUrl))
+                                        {
+                                            string oldestKey = GuideImageKeyForUrl(oldestUrl);
+                                            if (_guideImages.Images.ContainsKey(oldestKey))
+                                                _guideImages.Images.RemoveByKey(oldestKey);
+                                        }
+                                    }
                                     if (_guideImages.Images.ContainsKey(imageKey))
                                         _guideImages.Images.RemoveByKey(imageKey);
                                     _guideImages.Images.Add(imageKey, thumbnail);
                                     _guideLogoLoaded.Add(url);
+                                    _guideLogoOrder.Enqueue(url);
                                     if (_guideChannels != null) _guideChannels.Invalidate();
                                 }
                                 else if (thumbnail != null) thumbnail.Dispose();
