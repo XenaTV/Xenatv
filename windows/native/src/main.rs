@@ -422,6 +422,7 @@ impl XenaTv {
                 Ok(()) => format!("Solicitação enviada ao mpv: {nome}"),
                 Err(erro) => format!("Canal selecionado: {nome} · {erro}"),
             };
+            self.pausado = false;
             self.status = match self.salvar_estado() {
                 Ok(()) => status_player,
                 Err(erro) => format!("{status_player} · Histórico não salvo: {erro}"),
