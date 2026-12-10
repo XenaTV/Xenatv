@@ -13,6 +13,8 @@ use std::{
     time::Duration,
 };
 
+type ResultadoImportacao = (catalogo::Catalogo, Vec<(String, usize)>, usize, String);
+
 const ESTADO_MAGIC: &[u8] = b"XENATV-DPAPI-1\0";
 
 fn ler_estado_protegido(path: &std::path::Path) -> (Option<String>, bool) {
@@ -81,7 +83,7 @@ struct XenaTv {
     status: String,
     arquivo_lista: Option<String>,
     url_fonte: String,
-    importacao_em_andamento: Option<Receiver<Result<(String, String), String>>>,
+    importacao_em_andamento: Option<Receiver<Result<ResultadoImportacao, String>>>,
     player: mpv::MpvPlayer,
     volume: f32,
     pausado: bool,
@@ -181,11 +183,9 @@ impl XenaTv {
         }
     }
 
-    fn aplicar_lista(&mut self, texto: String, nome: String) {
-        let nova = catalogo::Catalogo::from_m3u(&texto);
-        let quantidade_nova = nova.canais.len();
-        self.catalogo.canais.extend(nova.canais);
-        self.pastas_cache = Arc::new(self.catalogo.pastas());
+    fn aplicar_lista(&mut self, catalogo: catalogo::Catalogo, pastas: Vec<(String, usize)>, quantidade_nova: usize, nome: String) {
+        self.catalogo = catalogo;
+        self.pastas_cache = Arc::new(pastas);
         self.versao_catalogo = self.versao_catalogo.wrapping_add(1);
         self.arquivo_lista = Some(nome);
         self.aba = "Ao Vivo".into();
@@ -198,7 +198,7 @@ impl XenaTv {
         };
     }
 
-    fn iniciar_importacao(&mut self, trabalho: impl FnOnce() -> Result<(String, String), String> + Send + 'static) {
+    fn iniciar_importacao(&mut self, trabalho: impl FnOnce() -> Result<ResultadoImportacao, String> + Send + 'static) {
         if self.importacao_em_andamento.is_some() {
             self.status = "Já existe uma importação em andamento.".into();
             return;
@@ -216,6 +216,7 @@ impl XenaTv {
     }
 
     fn importar_arquivos(&mut self, paths: Vec<PathBuf>) {
+        let catalogo_base = self.catalogo.clone();
         self.iniciar_importacao(move || {
             let quantidade = paths.len();
             let mut conteudos = Vec::with_capacity(quantidade);
@@ -224,7 +225,15 @@ impl XenaTv {
                     .map_err(|erro| format!("Não foi possível abrir uma das listas: {erro}"))?;
                 conteudos.push(conteudo);
             }
-            Ok((conteudos.join("\n"), format!("{quantidade} lista(s) local(is)")))
+
+            // Leitura, parsing e contagem de pastas acontecem fora da thread da UI.
+            let texto = conteudos.join("\n");
+            let nova = catalogo::Catalogo::from_m3u(&texto);
+            let quantidade_nova = nova.canais.len();
+            let mut combinado = catalogo_base;
+            combinado.canais.extend(nova.canais);
+            let pastas = combinado.pastas();
+            Ok((combinado, pastas, quantidade_nova, format!("{quantidade} lista(s) local(is)")))
         });
     }
 
@@ -235,8 +244,15 @@ impl XenaTv {
             return;
         }
         self.url_fonte.clear();
+        let catalogo_base = self.catalogo.clone();
         self.iniciar_importacao(move || {
-            fontes::baixar_lista_m3u(&endereco).map(|texto| (texto, "Lista remota".into()))
+            let texto = fontes::baixar_lista_m3u(&endereco)?;
+            let nova = catalogo::Catalogo::from_m3u(&texto);
+            let quantidade_nova = nova.canais.len();
+            let mut combinado = catalogo_base;
+            combinado.canais.extend(nova.canais);
+            let pastas = combinado.pastas();
+            Ok((combinado, pastas, quantidade_nova, "Lista remota".into()))
         });
     }
 
@@ -252,7 +268,7 @@ impl XenaTv {
         if let Some(resultado) = resultado {
             self.importacao_em_andamento = None;
             match resultado {
-                Ok((texto, nome)) => self.aplicar_lista(texto, nome),
+                Ok((catalogo, pastas, quantidade_nova, nome)) => self.aplicar_lista(catalogo, pastas, quantidade_nova, nome),
                 Err(erro) => self.status = erro,
             }
         }
