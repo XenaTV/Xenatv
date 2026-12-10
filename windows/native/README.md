@@ -5,7 +5,7 @@ This is an isolated native Windows prototype based on the SaimoWin architecture 
 ## Implemented in this milestone
 - Native fullscreen XenaTV shell with the requested navigation: Buscar, Início, Ao Vivo, Eventos, Filmes e Séries, Favoritos, Jogos and Configurações.
 - Home dashboard with live counts for channels, active folders, favorites and recent items, plus shortcuts for Live TV, Films and Series, and list import.
-- Settings view detects mpv, lets the user select a local mpv.exe, remembers that non-secret path for this computer and exposes a volume slider that updates active playback or the next stream. Events and Games explicitly show that live data sources are not connected yet, rather than displaying invented schedules or scores.
+- Settings view detects mpv, lets the user select a local mpv.exe, remembers that non-secret path for this computer and exposes a volume slider that updates active playback or the next stream. The selected volume is saved locally and restored on the next launch. Events and Games explicitly show that live data sources are not connected yet, rather than displaying invented schedules or scores.
 - Transparent, always-on-top glass overlay designed to sit above the mpv video window.
 - M3U/M3U8 file picker (supports selecting multiple files) and command-line import for local lists; imported lists are appended to the current catalog instead of replacing previously loaded entries.
 - Remote M3U/M3U8 import over HTTP/HTTPS runs off the UI thread, with connect/read timeouts and a 128 MB cap; source addresses are not persisted.
@@ -20,7 +20,7 @@ This is an isolated native Windows prototype based on the SaimoWin architecture 
 - Keyboard navigation for TV use: Arrow Up/Down move one item, Page Up/Down move ten, Home/End jump to list boundaries and Enter opens the selected item; Arrow Left/Right seek 10 seconds, Space pauses/resumes, M toggles mute, L/G show or hide the guide, S favorites the selected item and F11 toggles fullscreen. Shortcuts do not steal keystrokes while a text input is focused.
 
 ## mpv requirement
-The native prototype does not bundle mpv. It searches for mpv.exe beside the app, in an mpv subfolder, in common install folders and on PATH. You can explicitly configure the executable with the XENATV_MPV_PATH environment variable. Install a Windows build of mpv before testing playback.
+The native prototype does not bundle mpv. The selected executable path and volume preference are stored as non-secret local settings; favorites and recent stream URLs remain DPAPI-protected. It searches for mpv.exe beside the app, in an mpv subfolder, in common install folders and on PATH. You can explicitly configure the executable with the XENATV_MPV_PATH environment variable. Install a Windows build of mpv before testing playback.
 
 The mpv process opens a borderless fullscreen video window; XenaTV's transparent always-on-top window renders the controls above it. The process/IPC wiring is implemented, but visual stacking, stream compatibility, audio and playback behavior still require manual testing on a real Windows machine. No runtime playback test has been claimed.
 
