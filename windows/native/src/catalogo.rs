@@ -12,7 +12,9 @@ impl TipoConteudo {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Canal {
     pub nome: String,
     pub grupo: String,
@@ -33,6 +35,15 @@ const PASTAS_PADRAO: [&str; 12] = [
 ];
 
 impl Catalogo {
+    /// Recria um catálogo a partir de canais já carregados do cache persistente.
+    /// O índice de pesquisa é sempre recalculado para acompanhar a normalização atual.
+    pub fn from_canais(mut canais: Vec<Canal>) -> Self {
+        for canal in &mut canais {
+            canal.texto_busca = normalizar_busca(&format!("{} {}", canal.nome, canal.grupo));
+        }
+        Self { canais: std::sync::Arc::new(canais) }
+    }
+
     /// Importa M3U/M3U8 sem limitar a quantidade de entradas.
     /// Mantém entradas duplicadas e o grupo de origem exatamente como veio.
     pub fn from_m3u(texto: &str) -> Self {
