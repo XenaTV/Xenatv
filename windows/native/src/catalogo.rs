@@ -537,6 +537,19 @@ mod tests {
     }
 
     #[test]
+    fn cache_antigo_sem_tipo_e_lido_como_canal_ao_vivo() {
+        let antigo = r#"{
+            "nome":"Canal legado",
+            "grupo":"TV Aberta",
+            "logo":null,
+            "url":"https://tv.invalid/live",
+            "texto_busca":"canal legado tv aberta"
+        }"#;
+        let canal: Canal = serde_json::from_str(antigo).expect("cache legado deve ser compatível");
+        assert_eq!(canal.tipo, TipoConteudo::Canal);
+    }
+
+    #[test]
     fn importa_todos_os_canais_sem_limite_e_preserva_grupos() {
         let mut m3u = String::from("#EXTM3U\n");
         for i in 0..350 {
