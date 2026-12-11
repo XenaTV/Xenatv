@@ -6,6 +6,7 @@ on:
       - windows-v0.1
       - windows-playback-layout-fix
       - windows-complete-polish
+      - windows-completion-phase1
     paths:
       - "windows/**"
       - ".github/workflows/windows-build.yml"
