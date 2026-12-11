@@ -1667,6 +1667,20 @@ namespace XenaTV.Windows
         }
     }
 
+    internal sealed class LibVlcTrackOption
+    {
+        public int Id { get; set; }
+        public string Name { get; set; }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeTrackDescription
+    {
+        public int Id;
+        public IntPtr Name;
+        public IntPtr Next;
+    }
+
     internal static class LibVlcPlayer
     {
         private static IntPtr _instance;
@@ -1707,6 +1721,20 @@ namespace XenaTV.Windows
         private static extern int libvlc_audio_get_volume(IntPtr player);
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern int libvlc_audio_set_volume(IntPtr player, int volume);
+        [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int libvlc_audio_get_track(IntPtr player);
+        [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int libvlc_audio_set_track(IntPtr player, int trackId);
+        [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr libvlc_audio_get_track_description(IntPtr player);
+        [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int libvlc_video_get_spu(IntPtr player);
+        [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int libvlc_video_set_spu(IntPtr player, int spu);
+        [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr libvlc_video_get_spu_description(IntPtr player);
+        [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern void libvlc_track_description_list_release(IntPtr tracks);
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr libvlc_errmsg();
         [DllImport("libvlc.dll", CallingConvention = CallingConvention.Cdecl)]
@@ -1859,6 +1887,79 @@ namespace XenaTV.Windows
         {
             if (_player != IntPtr.Zero)
                 libvlc_audio_set_volume(_player, Math.Max(0, Math.Min(100, volume)));
+        }
+
+        private static string ReadUtf8(IntPtr value)
+        {
+            if (value == IntPtr.Zero) return "";
+            List<byte> bytes = new List<byte>();
+            for (int i = 0; i < 4096; i++)
+            {
+                byte current = Marshal.ReadByte(value, i);
+                if (current == 0) break;
+                bytes.Add(current);
+            }
+            return Encoding.UTF8.GetString(bytes.ToArray());
+        }
+
+        private static List<LibVlcTrackOption> ReadTrackDescriptions(IntPtr first)
+        {
+            List<LibVlcTrackOption> result = new List<LibVlcTrackOption>();
+            try
+            {
+                IntPtr current = first;
+                int guard = 0;
+                while (current != IntPtr.Zero && guard++ < 128)
+                {
+                    NativeTrackDescription native = (NativeTrackDescription)Marshal.PtrToStructure(
+                        current, typeof(NativeTrackDescription));
+                    string name = ReadUtf8(native.Name);
+                    result.Add(new LibVlcTrackOption {
+                        Id = native.Id,
+                        Name = String.IsNullOrWhiteSpace(name) ? ("Faixa " + (result.Count + 1)) : name
+                    });
+                    current = native.Next;
+                }
+            }
+            finally
+            {
+                if (first != IntPtr.Zero) libvlc_track_description_list_release(first);
+            }
+            return result;
+        }
+
+        public static List<LibVlcTrackOption> AudioTracks()
+        {
+            return _player == IntPtr.Zero
+                ? new List<LibVlcTrackOption>()
+                : ReadTrackDescriptions(libvlc_audio_get_track_description(_player));
+        }
+
+        public static int CurrentAudioTrack()
+        {
+            return _player == IntPtr.Zero ? -1 : libvlc_audio_get_track(_player);
+        }
+
+        public static bool SetAudioTrack(int trackId)
+        {
+            return _player != IntPtr.Zero && libvlc_audio_set_track(_player, trackId) == 0;
+        }
+
+        public static List<LibVlcTrackOption> SubtitleTracks()
+        {
+            return _player == IntPtr.Zero
+                ? new List<LibVlcTrackOption>()
+                : ReadTrackDescriptions(libvlc_video_get_spu_description(_player));
+        }
+
+        public static int CurrentSubtitleTrack()
+        {
+            return _player == IntPtr.Zero ? -1 : libvlc_video_get_spu(_player);
+        }
+
+        public static bool SetSubtitleTrack(int trackId)
+        {
+            return _player != IntPtr.Zero && libvlc_video_set_spu(_player, trackId) == 0;
         }
 
         public static string LastError()
@@ -2528,6 +2629,8 @@ namespace XenaTV.Windows
         private bool _guideUpdatingList;
         private Button _playPauseButton;
         private Button _fullScreenButton;
+        private Button _audioTrackButton;
+        private Button _subtitleTrackButton;
         private readonly TrackBar _seekBar = new TrackBar();
         private readonly Label _elapsedTime = new Label();
         private readonly Label _durationTime = new Label();
@@ -2773,9 +2876,13 @@ namespace XenaTV.Windows
                 _playerStatus.ForeColor = Color.FromArgb(183, 174, 198);
             };
             _playerStatus.AutoSize = false; _playerStatus.Width = 450; _playerStatus.Height = 31; _playerStatus.TextAlign = ContentAlignment.MiddleLeft; _playerStatus.ForeColor = Color.FromArgb(183, 174, 198);
-            controls.SizeChanged += delegate { _playerStatus.Width = Math.Max(120, controls.ClientSize.Width - 380); };
+            controls.SizeChanged += delegate { _playerStatus.Width = Math.Max(90, controls.ClientSize.Width - 685); };
             _fullScreenButton = StyledButton("TELA CHEIA", false); _fullScreenButton.Width = 112;
             _fullScreenButton.Click += delegate { ToggleFullScreen(); };
+            _audioTrackButton = StyledButton("ÁUDIO", false); _audioTrackButton.Width = 72;
+            _audioTrackButton.Click += delegate { ShowAudioTracks(_audioTrackButton); };
+            _subtitleTrackButton = StyledButton("LEGENDAS", false); _subtitleTrackButton.Width = 88;
+            _subtitleTrackButton.Click += delegate { ShowSubtitleTracks(_subtitleTrackButton); };
             Label volumeLabel = new Label {
                 Text = "VOL", Width = 34, Height = 30, TextAlign = ContentAlignment.MiddleCenter,
                 ForeColor = Color.FromArgb(184, 174, 201), Font = new Font("Segoe UI", 7.5F, FontStyle.Bold),
@@ -2786,8 +2893,10 @@ namespace XenaTV.Windows
             _volumeBar.Width = 96; _volumeBar.Height = 30; _volumeBar.AutoSize = false; _volumeBar.Enabled = false;
             _volumeBar.BackColor = Color.FromArgb(18, 16, 25); _volumeBar.Margin = new Padding(0, 2, 4, 0);
             _volumeBar.Scroll += delegate { LibVlcPlayer.SetVolume(_volumeBar.Value); };
-            controls.SizeChanged += delegate { _playerStatus.Width = Math.Max(100, controls.ClientSize.Width - 525); };
-            controls.Controls.Add(_playPauseButton); controls.Controls.Add(stop); controls.Controls.Add(_fullScreenButton);
+            controls.SizeChanged += delegate { _playerStatus.Width = Math.Max(90, controls.ClientSize.Width - 685); };
+            controls.Controls.Add(_playPauseButton); controls.Controls.Add(stop);
+            controls.Controls.Add(_audioTrackButton); controls.Controls.Add(_subtitleTrackButton);
+            controls.Controls.Add(_fullScreenButton);
             controls.Controls.Add(volumeLabel); controls.Controls.Add(_volumeBar); controls.Controls.Add(_playerStatus);
             player.Controls.Add(controls, 0, 2);
             _status.Dock = DockStyle.Fill; _status.ForeColor = Color.FromArgb(151, 143, 167);
@@ -2998,6 +3107,14 @@ namespace XenaTV.Windows
             row.Controls.Add(_fullScreenPauseButton);
             row.Controls.Add(back);
             row.Controls.Add(forward);
+            Button audioTracks = StyledButton("ÁUDIO", false);
+            audioTracks.Width = 70; audioTracks.Height = 42; audioTracks.Margin = new Padding(2, 4, 3, 2);
+            audioTracks.Click += delegate { ShowAudioTracks(audioTracks); };
+            Button subtitleTracks = StyledButton("LEG", false);
+            subtitleTracks.Width = 58; subtitleTracks.Height = 42; subtitleTracks.Margin = new Padding(2, 4, 3, 2);
+            subtitleTracks.Click += delegate { ShowSubtitleTracks(subtitleTracks); };
+            row.Controls.Add(audioTracks);
+            row.Controls.Add(subtitleTracks);
             row.Controls.Add(_fullScreenSeekBar);
             row.Controls.Add(_fullScreenTimeLabel);
             row.Controls.Add(volumeLabel);
@@ -4773,6 +4890,85 @@ namespace XenaTV.Windows
                 MessageBox.Show(this, "O LibVLC aceitou a solicitação, mas depois informou falha de reprodução. Tipo: " + type + ". Detalhe: " + detail + logNotice,
                     "XenaTV · Player", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+        private void ShowAudioTracks(Control anchor)
+        {
+            if (_playingItem == null || !LibVlcPlayer.Available)
+            {
+                MessageBox.Show(this, "Inicie um canal, filme ou episódio antes de escolher a faixa de áudio.",
+                    "XenaTV · Áudio", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            List<LibVlcTrackOption> tracks;
+            try { tracks = LibVlcPlayer.AudioTracks(); }
+            catch (Exception ex)
+            {
+                AppDiagnostics.Write("audio-track-list", ex, null, _playingItem);
+                MessageBox.Show(this, "Não foi possível consultar as faixas de áudio desta mídia.",
+                    "XenaTV · Áudio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            ContextMenuStrip menu = new ContextMenuStrip();
+            int current = LibVlcPlayer.CurrentAudioTrack();
+            if (tracks.Count == 0)
+                menu.Items.Add(new ToolStripMenuItem("Nenhuma faixa alternativa disponível") { Enabled = false });
+            foreach (LibVlcTrackOption track in tracks)
+            {
+                LibVlcTrackOption selected = track;
+                ToolStripMenuItem option = new ToolStripMenuItem(track.Name) { Checked = track.Id == current };
+                option.Click += delegate {
+                    if (LibVlcPlayer.SetAudioTrack(selected.Id))
+                        _playerStatus.Text = "Áudio: " + selected.Name;
+                    else
+                        MessageBox.Show(this, "O LibVLC não conseguiu trocar a faixa de áudio.",
+                            "XenaTV · Áudio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                };
+                menu.Items.Add(option);
+            }
+            menu.Show(anchor, new Point(0, anchor.Height));
+        }
+
+        private void ShowSubtitleTracks(Control anchor)
+        {
+            if (_playingItem == null || !LibVlcPlayer.Available)
+            {
+                MessageBox.Show(this, "Inicie um canal, filme ou episódio antes de escolher legendas.",
+                    "XenaTV · Legendas", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            List<LibVlcTrackOption> tracks;
+            try { tracks = LibVlcPlayer.SubtitleTracks(); }
+            catch (Exception ex)
+            {
+                AppDiagnostics.Write("subtitle-track-list", ex, null, _playingItem);
+                MessageBox.Show(this, "Não foi possível consultar as legendas desta mídia.",
+                    "XenaTV · Legendas", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            ContextMenuStrip menu = new ContextMenuStrip();
+            int current = LibVlcPlayer.CurrentSubtitleTrack();
+            ToolStripMenuItem disabled = new ToolStripMenuItem("Desativadas") { Checked = current < 0 };
+            disabled.Click += delegate {
+                if (!LibVlcPlayer.SetSubtitleTrack(-1))
+                    MessageBox.Show(this, "Não foi possível desativar as legendas.",
+                        "XenaTV · Legendas", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            };
+            menu.Items.Add(disabled);
+            if (tracks.Count == 0)
+                menu.Items.Add(new ToolStripMenuItem("Nenhuma legenda disponível nesta mídia") { Enabled = false });
+            foreach (LibVlcTrackOption track in tracks)
+            {
+                LibVlcTrackOption selected = track;
+                ToolStripMenuItem option = new ToolStripMenuItem(track.Name) { Checked = track.Id == current };
+                option.Click += delegate {
+                    if (!LibVlcPlayer.SetSubtitleTrack(selected.Id))
+                        MessageBox.Show(this, "O LibVLC não conseguiu ativar esta legenda.",
+                            "XenaTV · Legendas", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                };
+                menu.Items.Add(option);
+            }
+            menu.Show(anchor, new Point(0, anchor.Height));
         }
 
         private void ShowSources()
