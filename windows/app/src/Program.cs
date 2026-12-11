@@ -1793,7 +1793,9 @@ namespace XenaTV.Windows
         private Button _playPauseButton;
         private Button _fullScreenButton;
         private Form _fullScreenForm;
-        private Panel _fullScreenVideo;
+        private Control _fullScreenOriginalParent;
+        private TableLayoutPanelCellPosition _fullScreenOriginalCell;
+        private int _fullScreenOriginalIndex = -1;
         private readonly Timer _filterTimer = new Timer();
         private readonly Timer _playerTimer = new Timer();
         private readonly List<Button> _importButtons = new List<Button>();
@@ -1972,45 +1974,65 @@ namespace XenaTV.Windows
         private void ToggleFullScreen()
         {
             if (_fullScreenForm != null && !_fullScreenForm.IsDisposed) { CloseFullScreen(true); return; }
-            if (!LibVlcPlayer.Available) { _playerStatus.Text = "Inicie uma reprodução antes de abrir a tela cheia."; return; }
+            if (!LibVlcPlayer.Available) { _playerStatus.Text = "Player nativo indisponível. Verifique a instalação do VLC 64 bits."; return; }
+
             Form screen = new Form {
                 Text = "XenaTV · Reprodução", FormBorderStyle = FormBorderStyle.None,
                 StartPosition = FormStartPosition.Manual, Bounds = Screen.FromControl(this).Bounds,
-                BackColor = Color.Black, KeyPreview = true, ShowInTaskbar = false
+                BackColor = Color.Black, KeyPreview = true, ShowInTaskbar = false, TopMost = true
             };
-            Panel surface = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black, TabStop = true };
-            screen.Controls.Add(surface);
+            _fullScreenOriginalParent = _video.Parent;
+            _fullScreenOriginalIndex = _fullScreenOriginalParent.Controls.GetChildIndex(_video);
+            TableLayoutPanel tableParent = _fullScreenOriginalParent as TableLayoutPanel;
+            if (tableParent != null) _fullScreenOriginalCell = tableParent.GetCellPosition(_video);
+
             _fullScreenForm = screen;
-            _fullScreenVideo = surface;
             screen.KeyDown += delegate(object sender, KeyEventArgs e) {
                 if (e.KeyCode == Keys.Escape || e.KeyCode == Keys.F11) { e.Handled = true; CloseFullScreen(true); }
                 else if (e.KeyCode == Keys.Space) { LibVlcPlayer.Pause(); e.Handled = true; }
             };
-            surface.DoubleClick += delegate { CloseFullScreen(true); };
+            _video.DoubleClick += delegate { CloseFullScreen(true); };
             screen.FormClosed += delegate {
-                if (Object.ReferenceEquals(_fullScreenForm, screen))
-                {
-                    _fullScreenForm = null;
-                    _fullScreenVideo = null;
-                    if (!IsDisposed && _video.IsHandleCreated) LibVlcPlayer.SetVideoOutput(_video.Handle);
-                    if (_fullScreenButton != null && !_fullScreenButton.IsDisposed) _fullScreenButton.Text = "TELA CHEIA";
-                }
+                RestoreVideoFromFullScreen();
+                if (Object.ReferenceEquals(_fullScreenForm, screen)) _fullScreenForm = null;
+                if (_fullScreenButton != null && !_fullScreenButton.IsDisposed) _fullScreenButton.Text = "TELA CHEIA";
             };
+
+            // Move the SAME native video surface into the borderless window.
+            // LibVLC keeps its original HWND; switching to a brand-new HWND while
+            // decoding is active can leave the fullscreen surface black on Windows.
+            _fullScreenOriginalParent.Controls.Remove(_video);
+            _video.Dock = DockStyle.Fill;
+            screen.Controls.Add(_video);
             screen.Show(this);
-            surface.CreateControl();
-            LibVlcPlayer.SetVideoOutput(surface.Handle);
-            surface.Focus();
+            screen.BringToFront();
+            _video.Focus();
             _fullScreenButton.Text = "SAIR TELA CHEIA";
+        }
+
+        private void RestoreVideoFromFullScreen()
+        {
+            Control originalParent = _fullScreenOriginalParent;
+            if (originalParent == null || originalParent.IsDisposed || _video.IsDisposed) return;
+            if (Object.ReferenceEquals(_video.Parent, originalParent)) return;
+            if (_video.Parent != null) _video.Parent.Controls.Remove(_video);
+            originalParent.Controls.Add(_video);
+            TableLayoutPanel tableParent = originalParent as TableLayoutPanel;
+            if (tableParent != null) tableParent.SetCellPosition(_video, _fullScreenOriginalCell);
+            if (_fullScreenOriginalIndex >= 0 && _fullScreenOriginalIndex < originalParent.Controls.Count)
+                originalParent.Controls.SetChildIndex(_video, _fullScreenOriginalIndex);
+            _video.Dock = DockStyle.Fill;
+            _fullScreenOriginalParent = null;
+            _fullScreenOriginalIndex = -1;
         }
 
         private void CloseFullScreen(bool restoreFocus)
         {
             Form screen = _fullScreenForm;
             if (screen == null || screen.IsDisposed) return;
-            if (_video.IsHandleCreated) LibVlcPlayer.SetVideoOutput(_video.Handle);
-            _fullScreenForm = null;
-            _fullScreenVideo = null;
             screen.Close();
+            RestoreVideoFromFullScreen();
+            _fullScreenForm = null;
             if (_fullScreenButton != null && !_fullScreenButton.IsDisposed) _fullScreenButton.Text = "TELA CHEIA";
             if (restoreFocus && !IsDisposed) Activate();
         }
