@@ -34,6 +34,7 @@ O comando usa somente o compilador C# do .NET Framework presente no Windows. Ant
 - Clique com o botão direito em um cartão para reclassificar manualmente como TV ao vivo, filme ou episódio/série; a classificação é persistida sem alterar URL, fonte ou cabeçalhos.
 - Duplo clique ou Enter reproduz item selecionável no player LibVLC integrado.
 - Player com barra de posição, tempo decorrido/total, busca por arraste, avanço/retrocesso de 10 segundos com as setas quando o foco não está em um campo de texto, e controle de volume nativo do LibVLC.
+- Seleção das faixas de áudio e legendas expostas pela mídia, tanto no player integrado quanto na tela cheia; permite desativar legendas e mantém a escolha limitada às faixas realmente anunciadas pelo LibVLC.
 - A tela cheia mantém a mesma superfície de vídeo e oferece uma barra sobreposta com pausa/retomada, −10 s, +10 s, busca temporal, tempo e volume.
 - A retomada de filmes e episódios preserva o ponto salvo enquanto o LibVLC ainda não confirma que a busca temporal foi aplicada; se uma fonte não aceitar seek, o checkpoint anterior não é imediatamente sobrescrito.
 - A Home destaca primeiro o título em reprodução, depois o filme/episódio assistido mais recentemente; a lista de novos episódios prioriza temporada e episódio mais recentes. A troca do destaque tem uma transição breve.
@@ -68,7 +69,7 @@ O teste cobre parsing e agrupamento M3U (incluindo múltiplos episódios e títu
 - M3U remoto, Xtream e feeds XMLTV reais ainda precisam ser validados com uma fonte autorizada. Os testes sintéticos confirmam parsing, cabeçalhos e lógica local, não a resposta de um servidor de IPTV.
 - O EPG depende de um endereço XMLTV acessível e de correspondência entre o `tvg-id` do canal e o atributo `channel` dos programas. A leitura limita o documento, ignora DTDs e não resolve entidades externas; não há programação inventada quando o feed não contém dados compatíveis.
 - O smoke test local do LibVLC chegou ao estado `Playing` com WAV sintético silencioso. Reprodução real de vídeo IPTV, canais e renderização visível do vídeo na janela continuam pendentes.
-- Faixas de áudio, legendas, reconexão automática, DRM, exportação de favoritos/histórico e listas de acompanhamento de filmes/séries ainda não estão implementados. Favoritos e recentes do Guia Inteligente se aplicam aos canais ao vivo.
+- Reconexão automática, DRM, exportação de favoritos/histórico e listas de acompanhamento de filmes/séries ainda não estão implementados. A troca de áudio/legendas depende das faixas que o próprio stream disponibiliza ao LibVLC.
 - Credenciais aparecem apenas no formulário de entrada e na memória durante uso; o armazenamento local é criptografado com DPAPI CurrentUser. Não há sincronização ou recuperação da credencial em outra conta Windows.
 - O instalador é um executável simples por usuário, sem assinatura digital ou entrada em “Aplicativos instalados”; o Windows pode exibir um aviso SmartScreen. Ele usa o mesmo requisito de .NET Framework 4.8 e VLC 64-bit do pacote portátil.
 
