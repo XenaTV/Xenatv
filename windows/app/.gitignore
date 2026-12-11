@@ -1,0 +1,4 @@
+# Generated Windows binaries and packages; build locally, never commit stale artifacts
+build/
+dist/
+/XenaTV-Windows-0.1-portable.zip

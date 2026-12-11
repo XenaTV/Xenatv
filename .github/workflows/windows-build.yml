@@ -1,0 +1,43 @@
+name: XenaTV Windows CI
+
+on:
+  push:
+    branches:
+      - windows-v0.1
+      - windows-playback-layout-fix
+      - windows-complete-polish
+      - windows-completion-phase1
+    paths:
+      - "windows/**"
+      - ".github/workflows/windows-build.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "windows/**"
+      - ".github/workflows/windows-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-self-test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build, run app self-tests and installer smoke test
+        shell: pwsh
+        run: ./windows/app/build.ps1
+
+      - name: Preserve validated packages as CI artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xenatv-windows-0.1-validated
+          path: windows/releases/*
+          if-no-files-found: error
+          retention-days: 7
