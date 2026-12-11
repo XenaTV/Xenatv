@@ -99,6 +99,26 @@ namespace XenaTV.Windows
             lock (Gate) SaveToPath(StatePath, state);
         }
 
+        // Keep an unreadable DPAPI catalog intact before allowing a clean import under
+        // the currently signed-in Windows account. This is an explicit recovery step.
+        public static string PreserveUnreadableStateAndStartFresh()
+        {
+            lock (Gate)
+            {
+                if (!File.Exists(StatePath)) return null;
+                string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
+                string backup = StatePath + ".inaccessible-backup-" + stamp;
+                int suffix = 0;
+                while (File.Exists(backup))
+                {
+                    suffix++;
+                    backup = StatePath + ".inaccessible-backup-" + stamp + "-" + suffix.ToString();
+                }
+                File.Move(StatePath, backup);
+                return backup;
+            }
+        }
+
         internal static void SaveToPath(string path, AppState state)
         {
             if (state == null) throw new ArgumentNullException("state");
@@ -2017,10 +2037,33 @@ namespace XenaTV.Windows
                 _stateLoadFailed = true;
                 AppDiagnostics.Write("startup-load", ex);
                 SetImportControls(false, false);
-                _status.Text = "Não foi possível abrir o catálogo local. Dados preservados; aplicativo em modo seguro.";
-                MessageBox.Show(this,
-                    "O catálogo local não pôde ser carregado. O arquivo original foi preservado e nenhuma importação será permitida para evitar sobrescrever seus dados.\n\nDetalhe: " + AppDiagnostics.SafeSummary(ex),
-                    "XenaTV · Catálogo local", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                _status.Text = "Catálogo antigo inacessível. Backup preservado; aguardando recuperação.";
+                DialogResult recovery = MessageBox.Show(this,
+                    "O catálogo antigo foi criptografado para outra conta/perfil do Windows ou não pode ser descriptografado.\n\nO XenaTV não consegue recuperar essas credenciais criptográficas automaticamente.\n\nSIM — preservar o arquivo antigo como backup e criar um catálogo novo para você importar sua lista M3U.\nNÃO — fechar sem alterar nenhum arquivo.\n\nDetalhe: " + AppDiagnostics.SafeSummary(ex),
+                    "XenaTV · Recuperação segura do catálogo", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (recovery == DialogResult.Yes)
+                {
+                    try
+                    {
+                        string backup = AppStore.PreserveUnreadableStateAndStartFresh();
+                        _state = new AppState();
+                        AppStore.Save(_state);
+                        _stateLoadFailed = false;
+                        SetImportControls(true);
+                        _status.Text = "Novo catálogo pronto. Backup antigo preservado: " + (backup ?? "não havia arquivo");
+                        RefreshCatalogAsync(true);
+                        MessageBox.Show(this,
+                            "Pronto! Agora os botões + M3U ARQUIVO e + M3U URL estão liberados.\n\nO catálogo antigo foi mantido como backup e não foi apagado. O novo catálogo começa vazio.",
+                            "XenaTV · Recuperação concluída", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                    catch (Exception recoveryError)
+                    {
+                        AppDiagnostics.Write("startup-recovery", recoveryError);
+                        _status.Text = "A recuperação não foi concluída. Nenhum backup foi apagado.";
+                        MessageBox.Show(this, "Não foi possível criar o novo catálogo. O arquivo antigo continua preservado.\n\n" + AppDiagnostics.SafeSummary(recoveryError),
+                            "XenaTV · Recuperação", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }
             }
         }
 
